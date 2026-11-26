@@ -86,6 +86,24 @@ is linked from `soloist-sink:monitor` like any output. Its raw PCM (48000:16:2) 
 external server to *pull* (`mode=client`). See ADR-0024.
 _Avoid_: remote Snapserver (ambiguous with LAN clients), relay (the WebSocket bridge).
 
+**Bluetooth Device**:
+A Bluetooth speaker (audio output only — no headsets, no phones as a source) known to the
+host's Bluetooth stack. The host owns the adapter and remembers every pairing; Encore only
+asks it to discover, pair, trust, connect and forget. While connected, its sink can be chosen
+like any other output — an Audio Output in Docker, the output device in standalone. A selected
+device that drops out is shown as disconnected and reconnected in the background, not treated
+as an error. All Bluetooth UI appears only when the host has a working Bluetooth adapter.
+_Avoid_: Audio Output (that is the selected sink, which exists only while connected), pairing
+on its own (that is the Spotify Login).
+
+**Bluetooth Pairing**:
+Bonding a Bluetooth Device to the host so it can be connected and trusted, started by the
+operator from the Landing Page after an on-demand scan. One runs at a time. If the speaker
+asks for a PIN, passkey or confirmation, the operator who started it answers in their browser;
+no answer cancels it. Always qualified as "Bluetooth" — never a bare "pair".
+_Avoid_: pairing / Connect pairing (that is the Spotify Login), connecting (a paired device
+connects and disconnects many times; it is paired once).
+
 **Autoplay**:
 Opt-in Hub behavior (off by default). Once the upstream connection is up and Soloist
 reports `logged_in: true` (via an `auth_state` event), the Hub injects `activate` then
