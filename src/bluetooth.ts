@@ -142,8 +142,18 @@ function toBluetoothError(err: unknown, what: string): BluetoothError {
   if (type && REJECTED_ERRORS.has(type)) return new BluetoothError("auth", "The speaker rejected the PIN or passkey");
   if (type && CANCEL_ERRORS.has(type)) return new BluetoothError("cancelled", CANCELLED);
   const detail = (err as Error).message;
+  const known = detail && KNOWN_FAILURES.find(([pattern]) => pattern.test(detail));
+  if (known) return new BluetoothError("failed", known[1]);
   return new BluetoothError("failed", detail ? `${what}: ${detail}` : what);
 }
+
+// BlueZ's Failed errors carry terse reason codes; say what they mean and what to do.
+const KNOWN_FAILURES: [RegExp, string][] = [
+  [/profile-unavailable/i, "Encore's Bluetooth audio isn't running, so the speaker has nothing to connect to. Restart Encore and try again."],
+  [/page-timeout|host is down|timed out/i, "The speaker didn't respond. Check it's switched on and in range, then try again."],
+  [/refused|abort-by-remote|connection-canceled/i, "The speaker turned the connection down. It may be connected to another device: disconnect it there, then try again."],
+  [/in progress|already connected/i, "The speaker is already connecting. Give it a few seconds."],
+];
 
 function withTimeout<T>(p: Promise<T>, what: string, ms = ACTION_TIMEOUT_MS): Promise<T> {
   let timer: NodeJS.Timeout | undefined;

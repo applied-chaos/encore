@@ -30,23 +30,37 @@ need. Snapcast rooms also have their own per-client volume in Snapweb.
 
 ## Bluetooth speakers
 
-A Bluetooth speaker that is paired and connected on the Pi shows up as its own output
-(A2DP playback only; no headset or microphone profiles). Encore uses the host's BlueZ
-through the `/run/dbus` mount, so pair it on the host first:
+Encore pairs Bluetooth speakers itself, using the host's BlueZ (A2DP playback only; no
+headset or microphone profiles). A paired, connected speaker shows up as its own output.
 
-```bash
-bluetoothctl
-> scan on
-> pair <MAC>
-> trust <MAC>
-> connect <MAC>
-```
+1. Put the speaker in **Bluetooth pairing mode**, usually by holding its Bluetooth button
+   until the light flashes. A speaker that isn't in pairing mode won't show up in a scan.
+2. On **Audio Outputs**, under **Bluetooth**, choose **Scan for speakers**. In standalone
+   mode the same section is under **Settings › Soloist**.
+3. Choose **Pair speaker** next to it. If the speaker asks for a PIN or a passkey, Encore
+   asks you for it there.
+4. Switch the speaker on in **Audio Outputs**.
+
+A selected speaker that switches off or drifts out of range reconnects on its own when it
+comes back. **Disconnect** keeps it disconnected until you connect it again.
 
 Host requirements:
 
 - **BlueZ is running** (`bluetoothd`) with a powered adapter (`bluetoothctl show`).
+- **Docker: the host's `/run/dbus` is mounted** into the container, as in the example
+  Compose file. Without it the Bluetooth section says Bluetooth isn't available.
 - **No Bluetooth-enabled audio server on the host.** PipeWire or PulseAudio with
   Bluetooth support would claim the speaker's A2DP endpoint instead of Encore.
+
+### Troubleshooting
+
+| What you see | What to do |
+|---|---|
+| Bluetooth isn't available | Check the requirements above: an adapter, `bluetoothd` running and, in Docker, the `/run/dbus` mount. |
+| The speaker isn't found | Put it in pairing mode and scan again. If it's connected to a phone, disconnect it there first. |
+| "Encore's Bluetooth audio isn't running" | Restart Encore. If it keeps happening, check `bluetoothctl show` lists **Audio Source**: if not, Encore's PipeWire couldn't register with BlueZ. |
+| "The speaker didn't respond" | Switch the speaker on, bring it closer, and try again. |
+| "Connected, but no audio sink appeared" | Turn off Bluetooth audio in the host's own PipeWire or PulseAudio, then reconnect. |
 
 Disconnecting the speaker removes its output; one you switched on is kept in the list
 as **(not detected)** and skipped until it reconnects.

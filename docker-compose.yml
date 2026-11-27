@@ -26,8 +26,9 @@ services:
       # mount the host's populated udev runtime read-only or hardware sinks won't
       # enumerate (you'd only get the Snapcast output). Harmless if absent.
       - /run/udev:/run/udev:ro
-      # The host's system D-Bus, so Snapserver advertises itself over mDNS through the
-      # host's Avahi and Snapclients find it automatically. Harmless if absent.
+      # The host's system D-Bus: Bluetooth speakers go through the host's BlueZ, and
+      # Snapserver advertises itself over mDNS through the host's Avahi. Without it,
+      # Bluetooth is unavailable.
       - /run/dbus:/run/dbus:ro
       # Config File — the single source of truth (ADR-0010). No env: edit
       # ./config/config.yaml by hand or in the Landing Page, which writes it back.

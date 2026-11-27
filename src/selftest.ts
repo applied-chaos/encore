@@ -3555,11 +3555,12 @@ class FakeDevice1 extends dbus.interface.Interface {
   constructor(private failures: number, private onConnected: () => void) { super("org.bluez.Device1"); }
   Connect() {
     this.calls++;
-    if (this.calls <= this.failures) throw new dbus.DBusError("org.bluez.Error.Failed", "Host is down");
+    if (this.calls <= this.failures) throw new dbus.DBusError("org.bluez.Error.Failed", this.failMessage);
     this.onConnected();
   }
   Disconnect() { this.onDisconnected(); }
   onDisconnected = () => {};
+  failMessage = "Host is down";
 }
 FakeDevice1.configureMembers({ methods: { Connect: { inSignature: "", outSignature: "" }, Disconnect: { inSignature: "", outSignature: "" } } });
 
@@ -3678,6 +3679,22 @@ await test("bluetooth reconnect: lists BlueZ only every IDLE_CHECK_MS while ever
     assert.equal(dev.calls, 2, "the drop-out is noticed at the idle check");
     r.stop();
   });
+});
+
+await test("bluetooth errors: BlueZ reason codes become a plain cause and recovery; unknown ones keep their detail", async () => {
+  const cases: [string, RegExp][] = [
+    ["br-connection-profile-unavailable", /^Encore's Bluetooth audio isn't running.*Restart Encore/],
+    ["br-connection-page-timeout", /^The speaker didn't respond\. Check it's switched on and in range/],
+    ["Host is down", /^The speaker didn't respond/],
+    ["br-connection-refused", /^The speaker turned the connection down\. It may be connected to another device/],
+    ["something new", /^Could not connect: something new$/],
+  ];
+  for (const [reason, want] of cases) {
+    await withSpeaker(1, async (addr, dev) => {
+      dev.failMessage = reason;
+      await assert.rejects(connectBluetooth(SPEAKER, btConnect(addr)), (e: BluetoothError) => e.kind === "failed" && want.test(e.message), reason);
+    });
+  }
 });
 
 await test("bluetooth reconnect: unselected devices are never connected", async () => {

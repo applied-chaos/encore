@@ -65,7 +65,7 @@ The data volume is used for Soloist's data and the cache volume hosts the downlo
 
 `/run/udev` and `/dev/snd` are passed through to the container so it can enumerate and use ALSA audio devices in PipeWire. If you're using Snapcast, you don't need to pass those through.
 
-`/run/dbus` lets Snapserver advertise itself through the host's Avahi so Snapclients find it automatically. `SYS_NICE` and `rtprio` let PipeWire run its audio threads at realtime priority to avoid dropouts.
+`/run/dbus` lets Encore pair and use Bluetooth speakers through the host's BlueZ, and lets Snapserver advertise itself through the host's Avahi so Snapclients find it automatically. `SYS_NICE` and `rtprio` let PipeWire run its audio threads at realtime priority to avoid dropouts.
 
 `host` network mode is needed for Spotify to auto-discover the Soloist instance and authenticate it.
 

@@ -27,10 +27,12 @@ const available = computed(() => view.value.available);
 const devices = computed(() => view.value.devices);
 
 const scan = ref<ScanState | null>(null);
+// endsAt is the host's clock; the browser's may differ by minutes.
+let clockSkew = 0;
 const now = ref(Date.now());
 const pairing = ref<BtDevice | null>(null);
 const busyAddress = ref<string | null>(null);
-const failure = ref<{ title: string; message: string; retry?: BtDevice } | null>(null);
+const failure = ref<{ title: string; message: string; address?: string; retry?: () => void } | null>(null);
 const forgetTarget = ref<BtDevice | null>(null);
 const forgetDlg = ref<HTMLDialogElement | null>(null);
 let timer: ReturnType<typeof setInterval> | undefined;
@@ -90,6 +92,7 @@ async function post(path: string, body?: object): Promise<{ ok: boolean; error?:
     });
     const data = await res.json().catch(() => null);
     if (res.ok) return { ok: true, ...data };
+    if (res.status === 401) return { ok: false, error: "Your session has expired. Reload the page and sign in again." };
     return { ok: false, error: data?.error ?? `Request failed (${res.status})`, cancelled: data?.cancelled === true };
   } catch {
     return { ok: false, error: "Couldn't reach Encore." };
@@ -102,6 +105,8 @@ async function poll() {
     const res = await fetch("/api/bluetooth/scan", { credentials: "same-origin" });
     if (!res.ok) return;
     scan.value = await res.json();
+    const serverNow = Date.parse(res.headers.get("date") ?? "");
+    if (!Number.isNaN(serverNow)) clockSkew = Date.now() - serverNow;
   } catch {
     return;
   }
@@ -119,7 +124,7 @@ async function startScan() {
   scanned.value = true;
   const res = await post("/api/bluetooth/scan");
   if (!res.ok) {
-    failure.value = { title: "Scan failed.", message: res.error ?? "" };
+    failure.value = { title: "Scan failed.", message: res.error ?? "", retry: () => void startScan() };
     return;
   }
   await poll();
@@ -137,7 +142,7 @@ onBeforeUnmount(() => { stopTimer(); stopPromptTimer(); });
 
 const scanned = ref(false);
 const scanning = computed(() => scan.value?.scanning === true);
-const secondsLeft = computed(() => Math.max(0, Math.ceil(((scan.value?.endsAt ?? now.value) - now.value) / 1000)));
+const secondsLeft = computed(() => Math.max(0, Math.ceil(((scan.value?.endsAt ?? now.value) + clockSkew - now.value) / 1000)));
 const found = computed(() => (scan.value?.devices ?? []).filter((d) => !d.paired));
 const busy = computed(() => pairing.value !== null);
 
@@ -149,8 +154,8 @@ async function run(action: Action, d: BtDevice) {
   pairing.value = null;
   busyAddress.value = null;
   if (!res.ok && !res.cancelled) {
-    const title = action === "pair" ? `Bluetooth Pairing with ${d.name} failed.` : `Couldn't ${action} ${d.name}.`;
-    failure.value = { title, message: res.error ?? "", retry: action === "pair" ? d : undefined };
+    const title = action === "pair" ? `Bluetooth Pairing with ${d.name} failed.` : `Couldn't ${action === "connect" ? "connect to" : action} ${d.name}.`;
+    failure.value = { title, message: res.error ?? "", address: d.address, retry: action === "forget" ? undefined : () => void run(action, d) };
   }
   await Promise.all([refresh(), action === "pair" ? poll() : undefined]);
 }
@@ -169,6 +174,14 @@ function confirmForget() {
   if (d) void run("forget", d);
 }
 
+// A failed Bluetooth Pairing can remove the speaker from both lists; its error then shows under the header.
+const failureAt = (address: string) => failure.value?.address === address;
+const failureInSection = computed(() => {
+  const f = failure.value;
+  if (!f) return false;
+  return !f.address || ![...devices.value, ...found.value].some((d) => d.address === f.address);
+});
+
 const outputMac = computed(() => bluezSinkMac(props.outputDevice ?? ""));
 const isOutput = (d: BluetoothDeviceView) => props.placement === "standalone" && d.status === "connected" && d.address.toUpperCase() === outputMac.value;
 </script>
@@ -176,7 +189,8 @@ const isOutput = (d: BluetoothDeviceView) => props.placement === "standalone" &&
 <template>
   <template v-if="loaded">
     <component :is="placement === 'docker' ? 'section' : 'div'" v-if="!available" :class="placement === 'docker' ? 'card unavail-card' : ''">
-      <div class="unavail"><PhBluetoothSlash :size="17" weight="fill" /><span>Bluetooth isn't available: the host has no Bluetooth adapter, or BlueZ isn't running.</span></div>
+      <div class="unavail"><PhBluetoothSlash :size="17" weight="fill" /><span>Bluetooth isn't available. Encore needs a Bluetooth adapter with BlueZ running on the host{{ placement === "docker" ? ", and the host's /run/dbus mounted into the container" : "" }}.
+        <a class="lnk" :href="TROUBLESHOOTING_URL" target="_blank" rel="noopener">Troubleshooting <PhArrowUpRight :size="16" weight="fill" /></a></span></div>
     </component>
 
     <component :is="placement === 'docker' ? 'section' : 'div'" v-else :class="placement === 'docker' ? 'card sect' : ''">
@@ -186,14 +200,20 @@ const isOutput = (d: BluetoothDeviceView) => props.placement === "standalone" &&
           <div class="sect-sub">Bluetooth speakers the host knows. A connected speaker shows up in Audio Outputs.</div>
         </div>
         <div class="sect-action">
-          <span v-if="scanning" class="busy"><span class="spin"></span>Scanning… {{ secondsLeft }} s</span>
+          <span v-if="scanning" class="busy" role="status"><span class="spin"></span><span>Scanning…<span v-if="secondsLeft > 0" aria-hidden="true">&nbsp;{{ secondsLeft }} s</span></span></span>
           <button v-else type="button" class="btn" :disabled="busy" @click="startScan"><PhBluetooth :size="16" weight="fill" />{{ scanned ? "Scan again" : "Scan for speakers" }}</button>
         </div>
       </header>
       <div v-else class="dev-label">
         <span class="flabel">Bluetooth speakers</span>
-        <span v-if="scanning" class="busy"><span class="spin"></span>Scanning… {{ secondsLeft }} s</span>
+        <span v-if="scanning" class="busy" role="status"><span class="spin"></span><span>Scanning…<span v-if="secondsLeft > 0" aria-hidden="true">&nbsp;{{ secondsLeft }} s</span></span></span>
         <button v-else type="button" class="linkbtn" :disabled="busy" @click="startScan">{{ scanned ? "Scan again" : "Scan for speakers" }}</button>
+      </div>
+
+      <div v-if="failureInSection" class="hint bad sect-alert" role="alert">
+        <PhXCircle :size="16" weight="fill" />
+        <div class="grow"><b>{{ failure!.title }}</b> {{ failure!.message }}</div>
+        <button v-if="failure!.retry" type="button" class="btn" :disabled="busy" @click="failure!.retry()">Try again</button>
       </div>
 
       <div v-if="devices.length" class="list">
@@ -204,7 +224,7 @@ const isOutput = (d: BluetoothDeviceView) => props.placement === "standalone" &&
               <PhBluetooth v-else :size="19" weight="fill" />
             </div>
             <div class="meta">
-              <div class="name" :class="{ live: d.status !== 'disconnected' }">{{ d.name }}</div>
+              <div class="name" :class="{ live: d.status !== 'disconnected' }" :title="d.name">{{ d.name }}</div>
               <div class="mac">{{ d.address }}</div>
             </div>
             <span class="pill" :class="STATUS_PILL[d.status]">{{ STATUS_LABEL[d.status] }}</span>
@@ -221,15 +241,14 @@ const isOutput = (d: BluetoothDeviceView) => props.placement === "standalone" &&
               : "PipeWire on the host didn't create a sink for this speaker. Check that PipeWire's Bluetooth support is installed, then reconnect." }}
               <a class="lnk" :href="TROUBLESHOOTING_URL" target="_blank" rel="noopener">Troubleshooting <PhArrowUpRight :size="16" weight="fill" /></a></div>
           </div>
+          <div v-if="failureAt(d.address)" class="hint bad inrow" role="alert">
+            <PhXCircle :size="16" weight="fill" />
+            <div class="grow"><b>{{ failure!.title }}</b> {{ failure!.message }}</div>
+            <button v-if="failure!.retry" type="button" class="btn" :disabled="busyAddress !== null" @click="failure!.retry()">Try again</button>
+          </div>
         </div>
       </div>
-      <p v-else class="empty">No Bluetooth Devices yet. Scan to find a speaker nearby.</p>
-
-      <div v-if="failure" class="hint bad" role="alert">
-        <PhXCircle :size="16" weight="fill" />
-        <div class="grow"><b>{{ failure.title }}</b> {{ failure.message }}</div>
-        <button v-if="failure.retry" type="button" class="btn" :disabled="busy" @click="run('pair', failure.retry)">Try again</button>
-      </div>
+      <p v-else-if="!scanned" class="empty"><b>No speakers paired yet.</b> Put your speaker in Bluetooth pairing mode, usually by holding its Bluetooth button until the light flashes, then scan.</p>
 
       <div v-if="scanned" class="group">
         <div class="group-head">
@@ -241,7 +260,7 @@ const isOutput = (d: BluetoothDeviceView) => props.placement === "standalone" &&
             <div class="out-head">
               <div class="tile"><PhSpeakerHifi :size="19" weight="fill" /></div>
               <div class="meta">
-                <div class="name live">{{ d.name }}</div>
+                <div class="name live" :title="d.name">{{ d.name }}</div>
                 <div class="mac">{{ d.address }}</div>
               </div>
               <div class="acts">
@@ -252,11 +271,17 @@ const isOutput = (d: BluetoothDeviceView) => props.placement === "standalone" &&
             </div>
             <div v-if="pairing?.address === d.address" class="hint inrow">
               <PhInfo :size="16" weight="fill" />
-              <div>Put the speaker in Bluetooth pairing mode if it isn't already. Encore will ask here if it needs a PIN or a confirmation.</div>
+              <div>Keep the speaker in Bluetooth pairing mode. Encore will ask here if it needs a PIN or a confirmation.</div>
+            </div>
+            <div v-else-if="failureAt(d.address)" class="hint bad inrow" role="alert">
+              <PhXCircle :size="16" weight="fill" />
+              <div class="grow"><b>{{ failure!.title }}</b> {{ failure!.message }}</div>
+              <button v-if="failure!.retry" type="button" class="btn" :disabled="busy || busyAddress !== null" @click="failure!.retry()">Try again</button>
             </div>
           </div>
         </div>
-        <p v-else-if="!scanning" class="empty-search">No speakers found. Put the speaker in Bluetooth pairing mode and scan again.</p>
+        <p v-else-if="scanning" class="empty-search">Looking for speakers in Bluetooth pairing mode…</p>
+        <p v-else class="empty-search">No speakers found. Only speakers in Bluetooth pairing mode show up: put yours in pairing mode, then scan again.</p>
       </div>
     </component>
 
@@ -325,13 +350,14 @@ const isOutput = (d: BluetoothDeviceView) => props.placement === "standalone" &&
 .hint b { color: var(--txt); font-weight: 600; }
 .hint a { font-weight: 600; white-space: nowrap; }
 .hint .grow { flex: 1; }
-.hint.bad { background: var(--bad-s); border-color: transparent; color: var(--bad); align-items: center; margin-top: 12px; }
+.hint.bad { background: var(--bad-s); border-color: transparent; color: var(--bad); align-items: center; }
+.sect-alert { margin-bottom: 12px; }
 .hint.bad svg, .hint.bad b { color: var(--bad); }
 .hint.warn { background: var(--warn-s); color: var(--warn); }
 .hint.warn b, .hint.warn svg { color: var(--warn); }
 .lnk { display: inline-flex; align-items: center; gap: 3px; }
 .inrow { margin: 0 14px 12px; }
-.empty-search { font-size: 13px; color: var(--faint); padding: 10px 0; }
+.empty-search { font-size: 13px; line-height: 1.5; color: var(--dim); padding: 4px 0; margin: 0; }
 .linkbtn { background: none; border: none; padding: 0; cursor: pointer; font-size: 12px; font-weight: 600; color: var(--link); font-family: var(--sans); display: inline-flex; align-items: center; gap: 6px; }
 .linkbtn:disabled { color: var(--faint); cursor: default; }
 .confirm {
@@ -355,15 +381,21 @@ const isOutput = (d: BluetoothDeviceView) => props.placement === "standalone" &&
 .pill.set { background: var(--ind-s); color: var(--link); }
 .pill.set::before { display: none; }
 
-.empty { font-size: 13px; color: var(--faint); padding: 18px 0 4px; text-align: center; }
-.unavail { display: flex; align-items: center; gap: 10px; font-size: 13px; color: var(--dim); }
-.unavail svg { flex: 0 0 auto; color: var(--faint); }
+.empty { font-size: 13px; line-height: 1.5; color: var(--dim); padding: 4px 0; margin: 0; }
+.empty b { color: var(--txt); font-weight: 600; }
+.unavail { display: flex; align-items: flex-start; gap: 10px; font-size: 13px; line-height: 1.5; color: var(--dim); }
+.unavail svg { flex: 0 0 auto; color: var(--faint); margin-top: 1px; }
+.unavail a { font-weight: 600; white-space: nowrap; }
 .unavail-card { padding: 14px 18px; margin-bottom: 18px; }
 
 @media (max-width: 640px) {
-  .out-head { flex-wrap: wrap; }
-  .dev .acts { width: 100%; justify-content: flex-end; }
+  .out-head { flex-wrap: wrap; row-gap: 10px; }
+  .dev .meta { flex-basis: calc(100% - 52px); }
+  .dev .name { white-space: normal; overflow-wrap: anywhere; }
+  .dev .out-head > .pill { margin-left: 52px; }
+  .dev .acts { margin-left: auto; }
   .hint.bad { flex-wrap: wrap; }
+  .hint.bad .grow { flex-basis: calc(100% - 26px); }
   .hint.bad .btn { margin-left: auto; }
 }
 </style>
