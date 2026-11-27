@@ -79,7 +79,6 @@ export function startBluetoothReconnector(cfg: Config, opts: ReconnectorOptions 
         }
       }
     } catch {
-      // nothing to do until the next tick
     }
   };
   const tick = () => (inflight ??= run().finally(() => { inflight = null; }));
