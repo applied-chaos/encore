@@ -67,3 +67,28 @@ export async function listBluetooth(connect: BusConnect = systemBus): Promise<Bl
     try { bus?.disconnect(); } catch {}
   }
 }
+
+const CONNECT_TIMEOUT_MS = 30_000;
+
+export async function connectBluetoothDevice(address: string, connect: BusConnect = systemBus): Promise<void> {
+  const bus = connect();
+  let timer: NodeJS.Timeout | undefined;
+  try {
+    const run = (async () => {
+      const root = await bus.getProxyObject("org.bluez", "/");
+      const objects = (await root.getInterface("org.freedesktop.DBus.ObjectManager").GetManagedObjects()) as Managed;
+      const path = Object.keys(objects).find((p) => objects[p]["org.bluez.Device1"]?.Address?.value === address);
+      if (!path) throw new Error(`no BlueZ device ${address}`);
+      const dev = await bus.getProxyObject("org.bluez", path);
+      await dev.getInterface("org.bluez.Device1").Connect();
+    })();
+    run.catch(() => {});
+    const timeout = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error("bluez connect timeout")), CONNECT_TIMEOUT_MS);
+    });
+    await Promise.race([run, timeout]);
+  } finally {
+    clearTimeout(timer);
+    try { bus.disconnect(); } catch {}
+  }
+}

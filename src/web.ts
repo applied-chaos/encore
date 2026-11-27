@@ -6,9 +6,10 @@ import { ConfigError, MIN_PASSWORD_LENGTH, applyApiConfig, configSummary, hashPa
 import type { RelayStatus } from "./relay.js";
 import type { ExternalSnapcastStatus } from "./wire-contract.js";
 import type { SoloistControl } from "./supervisor.js";
-import { getSinkCache, refreshSinkCache, reconcileOutputs, listStandaloneSinks } from "./pipewire.js";
+import { getSinkCache, refreshSinkCache, reconcileOutputs, listStandaloneSinks, listPipewireSinks, type PwSink } from "./pipewire.js";
 import { isDockerMode } from "./runtime.js";
 import { listBluetooth } from "./bluetooth.js";
+import { bluetoothView, selectedBluetoothMacs } from "./bluetooth-reconnect.js";
 import { restartSnapserver, snapcastNeedsRestart } from "./snapserver.js";
 import { safeStrEqual } from "./util.js";
 import { SESSION_COOKIE, signSession, sessionUser, webConfigured } from "./session.js";
@@ -205,6 +206,19 @@ async function handlePipewireSinks(req: IncomingMessage, res: ServerResponse, cf
     log.error("pw-dump failed: %s", (err as Error).message);
     json(res, 500, { error: "failed to enumerate sinks" });
   }
+}
+
+async function handleBluetooth(res: ServerResponse, cfg: Config): Promise<void> {
+  const status = await listBluetooth();
+  let sinks: PwSink[] = [];
+  if (status.devices.length > 0) {
+    try {
+      sinks = isDockerMode() ? await listPipewireSinks(cfg) : await listStandaloneSinks();
+    } catch {
+      // no sink list: selected connected devices read as "no-sink"
+    }
+  }
+  json(res, 200, { available: status.available, devices: bluetoothView(status.devices, sinks, selectedBluetoothMacs(cfg)) });
 }
 
 // TOCTOU guard: two concurrent POST /setup can both observe webConfigured() === false
@@ -430,7 +444,7 @@ export function handleWebRequest(
   }
 
   if (path === "/api/bluetooth" && method === "GET") {
-    if (apiAuthed(req, res, cfg)) void listBluetooth().then((status) => json(res, 200, status));
+    if (apiAuthed(req, res, cfg)) void handleBluetooth(res, cfg);
     return true;
   }
 

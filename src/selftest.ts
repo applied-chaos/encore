@@ -53,6 +53,7 @@ import {
 } from "./pipewire.js";
 import { reconnectLoop } from "./reconnect.js";
 import { listBluetooth } from "./bluetooth.js";
+import { startBluetoothReconnector, bluetoothView, selectedBluetoothMacs, RECONNECT_BASE_MS, RECONNECT_MAX_MS } from "./bluetooth-reconnect.js";
 import dbus from "dbus-next";
 import { spawn } from "node:child_process";
 
@@ -3329,7 +3330,7 @@ FakeObjectManager.configureMembers({
 
 async function withDbus(
   objects: Record<string, Record<string, Record<string, dbus.Variant>>> | null,
-  fn: (address: string) => Promise<void>,
+  fn: (address: string, owner: dbus.MessageBus, mgr: FakeObjectManager) => Promise<void>,
 ) {
   const daemon = spawn("dbus-daemon", ["--session", "--nofork", "--print-address"], { stdio: ["ignore", "pipe", "inherit"] });
   const address = await new Promise<string>((resolve, reject) => {
@@ -3338,14 +3339,14 @@ async function withDbus(
   });
   let owner: dbus.MessageBus | undefined;
   try {
+    const mgr = new FakeObjectManager("org.freedesktop.DBus.ObjectManager");
     if (objects) {
       owner = dbus.sessionBus({ busAddress: address });
-      const mgr = new FakeObjectManager("org.freedesktop.DBus.ObjectManager");
       mgr.objects = objects;
       owner.export("/", mgr);
       await owner.requestName("org.bluez", 0);
     }
-    await fn(address);
+    await fn(address, owner as dbus.MessageBus, mgr);
   } finally {
     owner?.disconnect();
     daemon.kill();
@@ -3401,6 +3402,130 @@ await test("bluetooth: only the default adapter's devices are listed", async () 
     const st = await listBluetooth(btConnect(addr));
     assert.deepEqual(st.devices.map((d) => d.name), ["On default"]);
   });
+});
+
+class FakeDevice1 extends dbus.interface.Interface {
+  calls = 0;
+  constructor(private failures: number, private onConnected: () => void) { super("org.bluez.Device1"); }
+  Connect() {
+    this.calls++;
+    if (this.calls <= this.failures) throw new dbus.DBusError("org.bluez.Error.Failed", "Host is down");
+    this.onConnected();
+  }
+}
+FakeDevice1.configureMembers({ methods: { Connect: { inSignature: "", outSignature: "" } } });
+
+const SPEAKER = "4C:87:5D:12:A0:3F";
+const SPEAKER_NODE = "bluez_output.4C_87_5D_12_A0_3F.1";
+
+// One disconnected speaker whose Connect fails `failures` times, then flips Connected to true.
+async function withSpeaker(failures: number, fn: (addr: string, dev: FakeDevice1, cfgFor: (outs: string[]) => ReturnType<typeof defaultConfig>) => Promise<void>) {
+  const [path, ifaces] = btDevice("/org/bluez/hci0", SPEAKER, { name: "JBL Flip 6" });
+  const objs: Record<string, Record<string, Record<string, dbus.Variant>>> = Object.fromEntries([ADAPTER("/org/bluez/hci0")]);
+  objs[path] = ifaces as unknown as Record<string, Record<string, dbus.Variant>>;
+  await withDbus(objs, async (addr, owner) => {
+    const dev = new FakeDevice1(failures, () => { objs[path]["org.bluez.Device1"].Connected = V("b", true); });
+    owner.export(path, dev);
+    await fn(addr, dev, (outs) => { const c = defaultConfig(); c.audio.outputs = outs; return c; });
+  });
+}
+
+const fakeClock = () => {
+  const c = { t: 1_000_000, now: () => c.t };
+  return c;
+};
+const reconnectOpts = (addr: string, clock: { now: () => number }, docker: boolean, override = "") => ({
+  connect: btConnect(addr), now: clock.now, setTimer: () => 0, clearTimer: () => {}, docker: () => docker, override: () => override,
+});
+
+await test("bluetooth reconnect: Docker selected device reconnects after Connect fails then succeeds", async () => {
+  await withSpeaker(1, async (addr, dev, cfgFor) => {
+    const clock = fakeClock();
+    const r = startBluetoothReconnector(cfgFor(["snapcast", SPEAKER_NODE]), reconnectOpts(addr, clock, true));
+    await r.tick();
+    assert.equal(dev.calls, 1, "first attempt fails");
+    clock.t += RECONNECT_BASE_MS;
+    await r.tick();
+    assert.equal(dev.calls, 2, "retried after the backoff and succeeded");
+    assert.equal((await listBluetooth(btConnect(addr))).devices[0].connected, true);
+    r.stop();
+  });
+});
+
+await test("bluetooth reconnect: standalone output device reconnects (config value or CLI override)", async () => {
+  for (const [cfgDevice, override] of [[SPEAKER_NODE, ""], ["", SPEAKER_NODE]]) {
+    await withSpeaker(1, async (addr, dev, cfgFor) => {
+      const clock = fakeClock();
+      const cfg = cfgFor([]);
+      cfg.soloist.pipewireDevice = cfgDevice;
+      const r = startBluetoothReconnector(cfg, reconnectOpts(addr, clock, false, override));
+      await r.tick();
+      clock.t += RECONNECT_BASE_MS;
+      await r.tick();
+      assert.equal(dev.calls, 2);
+      assert.equal((await listBluetooth(btConnect(addr))).devices[0].connected, true);
+      r.stop();
+    });
+  }
+});
+
+await test("bluetooth reconnect: backoff doubles slowly to a cap and stops once unselected", async () => {
+  await withSpeaker(Infinity, async (addr, dev, cfgFor) => {
+    const clock = fakeClock();
+    const cfg = cfgFor([SPEAKER_NODE]);
+    const r = startBluetoothReconnector(cfg, reconnectOpts(addr, clock, true));
+    const gaps: number[] = [];
+    let last = -1;
+    for (let i = 0; i < 200 && gaps.length < 8; i++) {
+      const before = dev.calls;
+      await r.tick();
+      if (dev.calls > before) { if (last >= 0) gaps.push(clock.t - last); last = clock.t; }
+      clock.t += RECONNECT_BASE_MS;
+    }
+    assert.deepEqual(gaps, [15, 30, 60, 120, 240, 300, 300, 300].map((s) => s * 1000));
+    assert.equal(RECONNECT_BASE_MS, 15_000);
+    assert.equal(RECONNECT_MAX_MS, 300_000);
+    cfg.audio.outputs = ["snapcast"];
+    const calls = dev.calls;
+    clock.t += 10 * RECONNECT_MAX_MS;
+    await r.tick();
+    assert.equal(dev.calls, calls, "no further Connect once the device is deselected");
+    r.stop();
+  });
+});
+
+await test("bluetooth reconnect: unselected devices are never connected", async () => {
+  await withSpeaker(0, async (addr, dev, cfgFor) => {
+    const clock = fakeClock();
+    const r = startBluetoothReconnector(cfgFor(["snapcast"]), reconnectOpts(addr, clock, true));
+    await r.tick();
+    assert.equal(dev.calls, 0);
+    r.stop();
+  });
+});
+
+await test("bluetooth status: connected without a bluez_output node is no-sink, distinct from disconnected", () => {
+  const devices = [
+    { address: SPEAKER, name: "JBL", connected: true },
+    { address: "F4:4E:FD:61:0B:92", name: "Kitchen", connected: false },
+    { address: "AA:AA:AA:AA:AA:01", name: "Other", connected: true },
+  ];
+  const selected = selectedBluetoothMacs(
+    Object.assign(defaultConfig(), {}), true, "",
+  );
+  assert.equal(selected.size, 0);
+  const sel = new Set([SPEAKER, "F4:4E:FD:61:0B:92"]);
+  const view = (sinks: { name: string; description: string }[]) => bluetoothView(devices, sinks, sel).map((d) => [d.status, d.selected]);
+  assert.deepEqual(view([]), [["no-sink", true], ["disconnected", true], ["connected", false]]);
+  assert.deepEqual(view([{ name: SPEAKER_NODE, description: "JBL" }]), [["connected", true], ["disconnected", true], ["connected", false]]);
+  assert.deepEqual(Object.keys(bluetoothView(devices, [], sel)[0]).sort(), ["address", "connected", "name", "selected", "status"]);
+});
+
+await test("bluetooth state is not an input to Proxy Status (and so not to the Menu badge)", () => {
+  const hub = new SoloistHub("ws://127.0.0.1:1");
+  const status = buildProxyStatus(hub, { enabled: false, connected: false } as never, new WebhookHistory());
+  assert.ok(!JSON.stringify(status).toLowerCase().includes("bluetooth"));
+  assert.deepEqual(Object.keys(status).sort(), ["clients", "relay", "soloist", "webhook"]);
 });
 
 await test("GET /api/bluetooth requires a Web Session", async () => {
