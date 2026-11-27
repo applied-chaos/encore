@@ -4,7 +4,7 @@ import { useConfig } from "../composables/useConfig";
 import ToggleSwitch from "../components/ToggleSwitch.vue";
 import SectionCard from "../components/SectionCard.vue";
 import LoadingState from "../components/LoadingState.vue";
-import { PhBluetooth, PhBroadcast, PhSpeakerHifi, PhWarning } from "@phosphor-icons/vue";
+import { PhBluetooth, PhBluetoothConnected, PhBroadcast, PhSpeakerHifi, PhWarning } from "@phosphor-icons/vue";
 
 // Synthetic sentinel node.name for the Snapcast toggle (mirrors SNAPCAST_KEY in
 // src/pipewire.ts). Real PipeWire nodes never use it.
@@ -107,7 +107,8 @@ function setDelay(name: string, v: string) {
         <div class="out-head">
           <div class="tile">
             <PhBroadcast v-if="isSnap(s)" :size="19" weight="fill" />
-            <PhBluetooth v-else-if="s.bluetooth" :size="19" weight="bold" />
+            <PhBluetooth v-else-if="s.gone" :size="19" weight="fill" />
+            <PhBluetoothConnected v-else-if="s.bluetooth" :size="19" weight="fill" />
             <PhSpeakerHifi v-else :size="19" weight="fill" />
           </div>
           <div class="meta">
