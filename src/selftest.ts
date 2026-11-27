@@ -1977,13 +1977,18 @@ const pwDump = JSON.stringify([
   { info: { props: { "media.class": "Audio/Sink", "node.name": "alsa_output.hw_0", "node.description": "Speakers" } } },
   { info: { props: { "media.class": "Audio/Sink", "node.name": "bare" } } },
   { info: { props: { "media.class": "Audio/Source", "node.name": "mic" } } },
+  { info: { props: { "media.class": "Audio/Sink", "node.name": "bluez_output.4C_87_5D_12_A0_3F.1", "node.description": "JBL Flip 6", "device.api": "bluez5" } } },
   { other: true },
 ]);
 await test("pipewire sink listing + cache", async () => {
   assert.deepEqual(
     parseSinks(pwDump, ["Spotify"]),
-    [{ name: "alsa_output.hw_0", description: "Speakers" }, { name: "bare", description: "bare" }],
-    "parseSinks: Audio/Sink only; soloist-sink + Snapserver capture node excluded; description falls back to name",
+    [
+      { name: "alsa_output.hw_0", description: "Speakers" },
+      { name: "bare", description: "bare" },
+      { name: "bluez_output.4C_87_5D_12_A0_3F.1", description: "JBL Flip 6", bluetooth: true },
+    ],
+    "parseSinks: Audio/Sink only, Bluetooth sinks flagged; soloist-sink + Snapserver capture node excluded; description falls back to name",
   );
   assert.deepEqual(parseSinks("not json"), [], "parseSinks: bad JSON -> []");
 

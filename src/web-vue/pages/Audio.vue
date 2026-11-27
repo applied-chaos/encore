@@ -4,14 +4,14 @@ import { useConfig } from "../composables/useConfig";
 import ToggleSwitch from "../components/ToggleSwitch.vue";
 import SectionCard from "../components/SectionCard.vue";
 import LoadingState from "../components/LoadingState.vue";
-import { PhBroadcast, PhSpeakerHifi } from "@phosphor-icons/vue";
+import { PhBluetooth, PhBroadcast, PhSpeakerHifi } from "@phosphor-icons/vue";
 
 // Synthetic sentinel node.name for the Snapcast toggle (mirrors SNAPCAST_KEY in
 // src/pipewire.ts). Real PipeWire nodes never use it.
 const SNAPCAST_KEY = "snapcast";
 const MAX_DELAY_MS = 5000;
 
-interface PwSink { name: string; description: string }
+interface PwSink { name: string; description: string; bluetooth?: boolean }
 
 // useConfig's Config is deliberately loose (masked passthrough); narrow the slice we
 // edit. Same reactive proxy, so mutations still feed the shared dirty computed.
@@ -96,11 +96,12 @@ function setDelay(name: string, v: string) {
         <div class="out-head">
           <div class="tile">
             <PhBroadcast v-if="isSnap(s)" :size="19" weight="fill" />
+            <PhBluetooth v-else-if="s.bluetooth" :size="19" weight="bold" />
             <PhSpeakerHifi v-else :size="19" weight="fill" />
           </div>
           <div class="meta">
             <div class="name">{{ s.description }}</div>
-            <div class="kind">{{ isSnap(s) ? "Snapcast stream" : "Hardware sink" }}</div>
+            <div class="kind">{{ isSnap(s) ? "Snapcast stream" : s.bluetooth ? "Bluetooth speaker" : "Hardware sink" }}</div>
           </div>
           <ToggleSwitch :on="isOn(s)" :label="`${s.description} output`" @toggle="toggle(s)" />
         </div>

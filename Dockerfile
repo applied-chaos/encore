@@ -40,12 +40,12 @@ RUN set -eux; \
 # portal-permissionstore plugins need one); machine-id lets that bus start.
 RUN set -eux; \
     apt-get update; \
-    apt-get install -y --no-install-recommends pipewire pipewire-bin wireplumber dbus libatomic1; \
+    apt-get install -y --no-install-recommends pipewire pipewire-bin libspa-0.2-bluetooth wireplumber dbus libatomic1; \
     dbus-uuidgen --ensure=/etc/machine-id; \
     rm -rf /var/lib/apt/lists/*
 COPY docker/pipewire/soloist-sink.conf /etc/pipewire/pipewire.conf.d/10-soloist-sink.conf
 COPY docker/pipewire/no-desktop-modules.conf /etc/pipewire/pipewire.conf.d/20-no-desktop-modules.conf
-COPY docker/wireplumber/80-disable-bluez.conf /etc/wireplumber/wireplumber.conf.d/80-disable-bluez.conf
+COPY docker/wireplumber/80-bluez-a2dp-only.conf /etc/wireplumber/wireplumber.conf.d/80-bluez-a2dp-only.conf
 COPY docker/wireplumber/81-full-sink-volume.conf /etc/wireplumber/wireplumber.conf.d/81-full-sink-volume.conf
 COPY docker/wireplumber/82-disable-libcamera.conf /etc/wireplumber/wireplumber.conf.d/82-disable-libcamera.conf
 

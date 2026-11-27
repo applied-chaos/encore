@@ -48,6 +48,7 @@ const defaultRun: Runner = async (cmd, args) => {
 export interface PwSink {
   name: string;
   description: string;
+  bluetooth?: true;
 }
 
 // Audio/Sink nodes from a `pw-dump` JSON array, minus the internal soloist-sink
@@ -72,7 +73,9 @@ export function parseSinks(pwDumpJson: string, exclude: string[] = []): PwSink[]
     // node.description is often the generic "Built-in Audio Stereo"; the ALSA card
     // name (or nick) distinguishes cards (e.g. "IQaudIODAC" vs "bcm2835 Headphones").
     const desc = props["alsa.card_name"] ?? props["node.nick"] ?? props["node.description"] ?? name;
-    sinks.push({ name, description: String(desc) });
+    const sink: PwSink = { name, description: String(desc) };
+    if (props["device.api"] === "bluez5" || name.startsWith("bluez_output.")) sink.bluetooth = true;
+    sinks.push(sink);
   }
   return sinks;
 }

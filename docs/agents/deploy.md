@@ -71,6 +71,13 @@ SSH="ssh $SSH_OPTS $PI_USERNAME@$PI_IP"
      docker ps --format "{{.Names}}\t{{.Image}}\t{{.Status}}"'
    ```
 
+## Bluetooth on the test Pi
+
+The Pi's host `bluetoothd` (BlueZ 5.82) runs with a powered `hci0` and no host
+PipeWire/PulseAudio, so no host setup is needed. Check with `bluetoothctl show`. Pair a
+speaker on the host with `bluetoothctl` (`pair`, `trust`, `connect`); its
+`bluez_output.*` sink then appears in the container's `pw-dump`.
+
 ## Notes
 
 - The recreate causes a brief service interruption — the running party audio drops for
