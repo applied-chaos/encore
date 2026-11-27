@@ -60,3 +60,11 @@ The base image now ships WirePlumber 0.5, so the predicted Lua-drop-in change la
 - Snapserver's mDNS advertising goes through the **host's** Avahi via a read-only
   `/run/dbus` mount, not a system bus or Avahi inside the container (a second responder
   on host networking would clash with the host's).
+
+## Amendment (Bluetooth, ADR-0033)
+
+The bluez monitor is back on: the image ships `libspa-0.2-bluetooth` and
+`wireplumber.conf.d/80-bluez-a2dp-only.conf` replaces `80-disable-bluez.conf`. The stock
+profile already disables `monitor.bluez.seat-monitoring`, so no logind is needed and
+WirePlumber starts cleanly. Roles are limited to `a2dp_source` with the HFP/HSP backend
+off, so only A2DP output sinks appear.

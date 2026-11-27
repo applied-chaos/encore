@@ -15,6 +15,7 @@ Every ALSA sound card passed into the container through `/dev/snd` appears in th
 - **USB DACs** and USB speakers
 - **DAC HATs**, once their overlay is enabled
   ([how](/guide/raspberry-pi#using-a-dac-hat))
+- **Bluetooth speakers** the host has paired and connected (see [Bluetooth speakers](#bluetooth-speakers))
 - **Snapcast**, Encore's built-in [multi-room stream](/audio/snapcast), on by default
 
 If a card is missing, check `aplay -l` on the Pi lists it, and that the Compose file mounts
@@ -26,6 +27,29 @@ restarts. An output you switched on that isn't connected stays in the list as
 
 Hardware outputs start at full volume, so Spotify's volume control is the only one you
 need. Snapcast rooms also have their own per-client volume in Snapweb.
+
+## Bluetooth speakers
+
+A Bluetooth speaker that is paired and connected on the Pi shows up as its own output
+(A2DP playback only; no headset or microphone profiles). Encore uses the host's BlueZ
+through the `/run/dbus` mount, so pair it on the host first:
+
+```bash
+bluetoothctl
+> scan on
+> pair <MAC>
+> trust <MAC>
+> connect <MAC>
+```
+
+Host requirements:
+
+- **BlueZ is running** (`bluetoothd`) with a powered adapter (`bluetoothctl show`).
+- **No Bluetooth-enabled audio server on the host.** PipeWire or PulseAudio with
+  Bluetooth support would claim the speaker's A2DP endpoint instead of Encore.
+
+Disconnecting the speaker removes its output; one you switched on is kept in the list
+as **(not detected)** and skipped until it reconnects.
 
 ## Per-output delay
 
