@@ -15,7 +15,7 @@ Each mockup:
   the file is standalone; the build uses `@phosphor-icons/vue`;
 - has a dark scaffolding bar at the top with placement, theme and state toggles. The bar
   isn't part of the design. States can be deep-linked with the URL hash, for example
-  `#placement=standalone&theme=dark&state=pin`.
+  `#placement=standalone&theme=dark&state=pin`. Add `&chrome=0` to hide the bar for screenshots.
 
 Open a mockup straight from disk in a browser; it needs no build.
 

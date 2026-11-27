@@ -274,7 +274,7 @@ const NOTES = {
   unavailable: "No adapter on the host, or no <b>org.bluez</b> on the system bus. All Bluetooth UI is hidden and replaced by this one line. There's no config flag.",
   none: "BlueZ and an adapter are present, but nothing is paired yet.",
   paired: "Paired Bluetooth Devices. A disconnected device is grey, not an error: it's retried in the background and never raises the Menu badge.",
-  scanning: "An on-demand scan runs for 20 s. Only audio-output devices are listed; devices already paired are left out. Click <b>Scan for speakers</b> in any state to run the live countdown.",
+  scanning: "An on-demand scan runs for 20 s, powering the adapter on if needed. Only named audio-sink devices are listed; unnamed and already-paired devices are left out. Click <b>Scan for speakers</b> in any state to run the live countdown.",
   found: "The scan has finished. Each found speaker has its own <b>Pair speaker</b> button.",
   pairing: "One Bluetooth Pairing at a time: the other <b>Pair speaker</b> buttons are disabled until it ends.",
   pin: "The speaker asked for a PIN (BlueZ RequestPinCode). Only the operator who started the Bluetooth Pairing sees the prompt; no answer cancels it.",
@@ -287,7 +287,9 @@ const NOTES = {
   delay: "Shown in Audio Outputs while a Bluetooth output and a hardware sink are both on. It points at the existing per-output Delay (ADR-0013).",
 };
 const s = { placement: "docker", theme: "light", state: "paired" };
-for (const [k, v] of new URLSearchParams(location.hash.slice(1))) if (k in s) s[k] = v;
+const hp = new URLSearchParams(location.hash.slice(1));
+for (const [k, v] of hp) if (k in s) s[k] = v;
+if (hp.get("chrome") === "0") document.querySelector(".chrome").style.display = "none";
 let timer = null, left = 20;
 
 const ic = (n, w = "fill") => `<i class="ph-${w} ph-${n}"></i>`;
@@ -303,7 +305,7 @@ const JBL = { name: "JBL Flip 6", mac: "4C:87:5D:12:A0:3F" };
 const KITCHEN = { name: "Kitchen Speaker", mac: "F4:4E:FD:61:0B:92" };
 const BOOM = { name: "UE BOOM 3", mac: "C0:28:8D:4A:77:E1" };
 const XBOOM = { name: "LG XBOOM Go", mac: "70:BF:92:3C:15:08" };
-const NONAME = { name: "Unnamed speaker", mac: "7A:11:C4:9E:02:D5" };
+const SOUNDCORE = { name: "Soundcore Motion 300", mac: "7A:11:C4:9E:02:D5" };
 
 function paired(st) {
   if (st === "none") return [];
@@ -314,8 +316,8 @@ function paired(st) {
   ];
 }
 function found(st) {
-  if (st === "scanning") return left > 13 ? [BOOM] : left > 6 ? [BOOM, XBOOM] : [BOOM, XBOOM, NONAME];
-  if (["found", "pairing", "pin", "passkey", "confirm", "failed"].includes(st)) return [BOOM, XBOOM, NONAME];
+  if (st === "scanning") return left > 13 ? [BOOM] : left > 6 ? [BOOM, XBOOM] : [BOOM, XBOOM, SOUNDCORE];
+  if (["found", "pairing", "pin", "passkey", "confirm", "failed"].includes(st)) return [BOOM, XBOOM, SOUNDCORE];
   return null;
 }
 
