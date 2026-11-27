@@ -3451,7 +3451,7 @@ await test("SoloistRelay: backoff grows between dials while the relay is unreach
 
 const A2DP = "0000110b-0000-1000-8000-00805f9b34fb";
 const V = (signature: string, value: unknown) => new dbus.Variant(signature, value);
-const btDevice = (adapter: string, mac: string, o: { name?: string; paired?: boolean; connected?: boolean; uuids?: string[]; icon?: string }) => [
+const btDevice = (adapter: string, mac: string, o: { name?: string; paired?: boolean; connected?: boolean; uuids?: string[]; icon?: string; cod?: number }) => [
   `${adapter}/dev_${mac.replace(/:/g, "_")}`,
   {
     "org.bluez.Device1": {
@@ -3461,6 +3461,7 @@ const btDevice = (adapter: string, mac: string, o: { name?: string; paired?: boo
       Connected: V("b", o.connected ?? false),
       UUIDs: V("as", o.uuids ?? [A2DP]),
       ...(o.icon ? { Icon: V("s", o.icon) } : {}),
+      ...(o.cod !== undefined ? { Class: V("u", o.cod) } : {}),
     },
   },
 ] as const;
@@ -3758,6 +3759,7 @@ class FakeAdapter extends dbus.interface.Interface {
   Powered = false;
   Discovering = false;
   constructor(private objects: Objs, private path: string) { super("org.bluez.Adapter1"); }
+  SetDiscoveryFilter(filter: Record<string, dbus.Variant>) { this.calls.push(`SetDiscoveryFilter ${filter.Transport?.value}`); }
   StartDiscovery() { this.calls.push("StartDiscovery"); this.Discovering = true; }
   StopDiscovery() { this.calls.push("StopDiscovery"); this.Discovering = false; }
   RemoveDevice(device: string) { this.calls.push(`RemoveDevice ${device}`); delete this.objects[device]; }
@@ -3768,6 +3770,7 @@ FakeAdapter.configureMembers({
     Discovering: { signature: "b", access: dbus.interface.ACCESS_READ },
   },
   methods: {
+    SetDiscoveryFilter: { inSignature: "a{sv}", outSignature: "" },
     StartDiscovery: { inSignature: "", outSignature: "" },
     StopDiscovery: { inSignature: "", outSignature: "" },
     RemoveDevice: { inSignature: "o", outSignature: "" },
@@ -3852,13 +3855,16 @@ const waitScanDone = async (c: ReturnType<typeof btConnect>) => {
   for (let i = 0; i < 300 && (await getScan(c)).scanning; i++) await new Promise((r) => setTimeout(r, 10));
 };
 
-await test("bluetooth scan: powers the adapter on, discovers for the duration, lists named audio sinks plus paired ones", async () => {
+await test("bluetooth scan: powers the adapter on, discovers classic devices for the duration, lists named audio sinks (by A2DP UUID, or audio Class of Device before pairing) plus paired ones", async () => {
   const objs: Objs = Object.fromEntries([
     ADAPTER(HCI0),
     btDevice(HCI0, SPEAKER, { name: "JBL Flip 6", paired: false }),
     btDevice(HCI0, "AA:AA:AA:AA:AA:01", { paired: false }),
     btDevice(HCI0, "AA:AA:AA:AA:AA:02", { name: "AA-AA-AA-AA-AA-02", paired: false }),
     btDevice(HCI0, "AA:AA:AA:AA:AA:03", { name: "Keyboard", paired: false, uuids: ["00001124-0000-1000-8000-00805f9b34fb"] }),
+    btDevice(HCI0, "08:EB:ED:5C:6A:F2", { name: "SoundCore 2", paired: false, uuids: [], cod: 0x240404 }),
+    btDevice(HCI0, "AA:AA:AA:AA:AA:04", { name: "Phone", paired: false, uuids: [], cod: 0x5a020c }),
+    btDevice(HCI0, "AA:AA:AA:AA:AA:05", { name: "Headset, no A2DP", paired: false, uuids: ["0000111e-0000-1000-8000-00805f9b34fb"], cod: 0x240404 }),
     btDevice(HCI0, "F4:4E:FD:61:0B:92", { name: "Kitchen Speaker", connected: true }),
   ]);
   await withDbus(objs, async (addr, owner) => {
@@ -3874,11 +3880,12 @@ await test("bluetooth scan: powers the adapter on, discovers for the duration, l
     assert.deepEqual(during.devices, [
       { address: "F4:4E:FD:61:0B:92", name: "Kitchen Speaker", paired: true, connected: true },
       { address: SPEAKER, name: "JBL Flip 6", paired: false, connected: false },
+      { address: "08:EB:ED:5C:6A:F2", name: "SoundCore 2", paired: false, connected: false },
     ].sort((a, b) => a.name.localeCompare(b.name)));
     assert.deepEqual(await startScan(c, 150), { started: false, scanning: true, endsAt: r.endsAt }, "second scan joins the first");
     await waitScanDone(c);
     assert.equal(adapter.Discovering, false);
-    assert.deepEqual(adapter.calls, ["StartDiscovery", "StopDiscovery"]);
+    assert.deepEqual(adapter.calls, ["SetDiscoveryFilter bredr", "StartDiscovery", "StopDiscovery"]);
     assert.deepEqual(await getScan(c).then((s) => [s.scanning, s.endsAt]), [false, null]);
   });
 });
@@ -3985,7 +3992,7 @@ await test("bluetooth pairing: ends a running scan through the scan's own connec
     const c = btConnect(addr);
     await startScan(c, 60_000);
     await pairBluetooth(SPEAKER, c);
-    assert.deepEqual(adapter.calls, ["StartDiscovery", "StopDiscovery"]);
+    assert.deepEqual(adapter.calls, ["SetDiscoveryFilter bredr", "StartDiscovery", "StopDiscovery"]);
     assert.equal(adapter.Discovering, false);
     assert.equal((await getScan(c)).scanning, false, "the scan is over, not left running");
     assert.deepEqual(dev.calls, ["Pair", "Connect trusted=true"]);

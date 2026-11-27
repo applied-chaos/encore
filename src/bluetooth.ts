@@ -23,13 +23,27 @@ function lowestIndexAdapter(objects: Managed): string | null {
   return adapters[0] ?? null;
 }
 
-function isAudio(d: Props): boolean {
-  return ((d.UUIDs?.value as string[] | undefined) ?? []).includes(A2DP_SINK_UUID);
+const COD_AUDIO_SERVICE = 0x200000;
+const COD_MAJOR_AUDIO_VIDEO = 0x04;
+
+function uuidsOf(d: Props): string[] {
+  return (d.UUIDs?.value as string[] | undefined) ?? [];
 }
 
-function audioDevicesOn(objects: Managed, adapter: string): Props[] {
+function isAudio(d: Props): boolean {
+  return uuidsOf(d).includes(A2DP_SINK_UUID);
+}
+
+// Many speakers advertise no service UUIDs until paired; their Class of Device still says "audio".
+function mightBeAudio(d: Props): boolean {
+  if (uuidsOf(d).length > 0) return isAudio(d);
+  const cod = Number(d.Class?.value ?? 0);
+  return (cod & COD_AUDIO_SERVICE) !== 0 && ((cod >> 8) & 0x1f) === COD_MAJOR_AUDIO_VIDEO;
+}
+
+function devicesOn(objects: Managed, adapter: string): Props[] {
   return Object.entries(objects)
-    .filter(([path, ifaces]) => path.startsWith(`${adapter}/`) && ifaces["org.bluez.Device1"] && isAudio(ifaces["org.bluez.Device1"]))
+    .filter(([path, ifaces]) => path.startsWith(`${adapter}/`) && ifaces["org.bluez.Device1"])
     .map(([, ifaces]) => ifaces["org.bluez.Device1"]);
 }
 
@@ -47,7 +61,7 @@ const byName = (a: { name: string }, b: { name: string }) => a.name.localeCompar
 export function parseBluetooth(objects: Managed): BluetoothStatus {
   const adapter = lowestIndexAdapter(objects);
   if (!adapter) return UNAVAILABLE;
-  const devices = audioDevicesOn(objects, adapter).filter((d) => d.Paired?.value === true).map(toDevice);
+  const devices = devicesOn(objects, adapter).filter((d) => d.Paired?.value === true && isAudio(d)).map(toDevice);
   return { available: true, devices: devices.sort(byName) };
 }
 
@@ -112,8 +126,9 @@ export function parseScan(objects: Managed): ScanDevice[] {
   const adapter = lowestIndexAdapter(objects);
   if (!adapter) return [];
   const devices: ScanDevice[] = [];
-  for (const d of audioDevicesOn(objects, adapter)) {
+  for (const d of devicesOn(objects, adapter)) {
     const paired = d.Paired?.value === true;
+    if (!(paired ? isAudio(d) : mightBeAudio(d))) continue;
     const name = displayName(d);
     if (!paired && (name === "" || MAC_SHAPED_NAME.test(name))) continue;
     devices.push({ ...toDevice(d), paired });
@@ -213,6 +228,7 @@ export async function startScan(
     const props = session.objects[path]["org.bluez.Adapter1"];
     if (props.Powered?.value !== true) await setProp(session.bus, path, "org.bluez.Adapter1", "Powered", new dbus.Variant("b", true));
     adapter = await getIface(session.bus, path, "org.bluez.Adapter1");
+    await adapter.SetDiscoveryFilter({ Transport: new dbus.Variant("s", "bredr") });
     await adapter.StartDiscovery();
     session.bus.on("error", () => void finish());
     scanState.timer = setTimeout(() => void finish(), durationMs);
