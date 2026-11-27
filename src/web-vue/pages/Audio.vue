@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, useId } from "vue";
+import { buildOutputRows, type PwSink } from "../lib/outputRows";
 import { useConfig } from "../composables/useConfig";
 import ToggleSwitch from "../components/ToggleSwitch.vue";
 import SectionCard from "../components/SectionCard.vue";
@@ -11,7 +12,6 @@ import { PhBluetooth, PhBluetoothConnected, PhBroadcast, PhSpeakerHifi, PhWarnin
 const SNAPCAST_KEY = "snapcast";
 const MAX_DELAY_MS = 5000;
 
-interface PwSink { name: string; description: string; bluetooth?: boolean; gone?: boolean }
 
 // useConfig's Config is deliberately loose (masked passthrough); narrow the slice we
 // edit. Same reactive proxy, so mutations still feed the shared dirty computed.
@@ -50,18 +50,7 @@ const refreshedLabel = computed(() =>
 
 // Switched-on outputs PipeWire doesn't report (e.g. an unplugged DAC) still get a row,
 // so they can be switched off without editing the Config File.
-const rows = computed<PwSink[]>(() => {
-  const seen = new Set(sinks.value.map((s) => s.name));
-  const missing = c.audio.outputs
-    .filter((n) => n !== SNAPCAST_KEY && !seen.has(n))
-    .map((n): PwSink => {
-      const mac = /^bluez_output\.([0-9A-Fa-f]{2}(?:_[0-9A-Fa-f]{2}){5})/.exec(n);
-      return mac
-        ? { name: n, description: mac[1].replace(/_/g, ":"), bluetooth: true, gone: true }
-        : { name: n, description: `${n} (not detected)` };
-    });
-  return [...sinks.value, ...missing];
-});
+const rows = computed<PwSink[]>(() => buildOutputRows(sinks.value, c.audio.outputs, SNAPCAST_KEY));
 
 const btSelected = computed(() => rows.value.filter((s) => s.bluetooth && isOn(s)).length);
 

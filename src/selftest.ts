@@ -1980,6 +1980,19 @@ const pwDump = JSON.stringify([
   { info: { props: { "media.class": "Audio/Sink", "node.name": "bluez_output.4C_87_5D_12_A0_3F.1", "node.description": "JBL Flip 6", "device.api": "bluez5" } } },
   { other: true },
 ]);
+const outputRowsMod = await loadRawTs("../src/web-vue/lib/outputRows.ts");
+await webTest("output rows: absent bluez node becomes a disconnected Bluetooth row", outputRowsMod, async () => {
+  const { buildOutputRows } = outputRowsMod as { buildOutputRows: (s: unknown[], o: string[], k: string) => unknown };
+  const live = { name: "bluez_output.4C_87_5D_12_A0_3F.1", description: "JBL Flip 6", bluetooth: true };
+  const gone = "bluez_output.F4_4E_FD_61_0B_92.1";
+  const rows = buildOutputRows([live], [live.name, gone, "alsa_output.dac", "snapcast"], "snapcast");
+  assert.deepEqual(rows, [
+    live,
+    { name: gone, description: "F4:4E:FD:61:0B:92", bluetooth: true, gone: true },
+    { name: "alsa_output.dac", description: "alsa_output.dac (not detected)" },
+  ], "connected sink kept; vanished bluez node flagged gone with its MAC; other absent sinks keep '(not detected)'; snapcast key skipped");
+  assert.deepEqual(buildOutputRows([live], [], "snapcast"), [live], "unselected sink needs no extra row");
+});
 await test("pipewire sink listing + cache", async () => {
   assert.deepEqual(
     parseSinks(pwDump, ["Spotify"]),
