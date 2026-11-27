@@ -1,9 +1,14 @@
 import { randomUUID } from "node:crypto";
 import dbus from "dbus-next";
-import type { BluetoothPrompt, BluetoothPromptClosed, BluetoothPromptKind } from "./wire-contract.js";
+import {
+  BLUETOOTH_PROMPT_STREAM,
+  type BluetoothAnswer,
+  type BluetoothPrompt,
+  type BluetoothPromptClosed,
+  type BluetoothPromptKind,
+} from "./wire-contract.js";
 
 export const AGENT_PATH = "/org/encore/bluetooth/agent";
-export const PROMPT_STREAM = "bluetooth_prompt";
 
 export const promptTiming = {
   timeoutMs: 30_000,
@@ -12,8 +17,8 @@ export const promptTiming = {
 };
 
 export interface PromptChannel {
-  sendToSession(fingerprint: string, stream: string, data: unknown): void;
-  onBluetoothAnswer(cb: (fingerprint: string, id: string, value: string | boolean | null) => void): void;
+  sendToSession(fingerprint: string, stream: typeof BLUETOOTH_PROMPT_STREAM, data: unknown): void;
+  onBluetoothAnswer(cb: (fingerprint: string, answer: BluetoothAnswer) => void): void;
 }
 
 interface Pending {
@@ -36,7 +41,7 @@ const canceled = () => new dbus.DBusError("org.bluez.Error.Canceled", "Canceled"
 const rejected = () => new dbus.DBusError("org.bluez.Error.Rejected", "Rejected");
 
 function send(fingerprint: string, data: BluetoothPrompt | BluetoothPromptClosed): void {
-  channel?.sendToSession(fingerprint, PROMPT_STREAM, data);
+  channel?.sendToSession(fingerprint, BLUETOOTH_PROMPT_STREAM, data);
 }
 
 function ask(
@@ -68,7 +73,7 @@ function ask(
   });
 }
 
-function answerPrompt(fingerprint: string, id: string, value: string | boolean | null): void {
+function answerPrompt(fingerprint: string, { id, value }: BluetoothAnswer): void {
   const p = pending;
   if (!p || p.id !== id || p.fingerprint !== fingerprint) return;
   if (value === null) return p.settle({ error: canceled() });

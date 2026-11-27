@@ -6,7 +6,7 @@ import type { Config } from "./config.js";
 import { sameOrigin } from "./auth.js";
 import { parseCookies, sessionUser, SESSION_COOKIE } from "./session.js";
 import { makeLog } from "./log.js";
-import { DEBUG_STREAMS, type DebugStream } from "./wire-contract.js";
+import { BLUETOOTH_PROMPT_STREAM, DEBUG_STREAMS, type BluetoothAnswer, type DebugStream } from "./wire-contract.js";
 
 const log = makeLog("appcontrol");
 
@@ -59,7 +59,7 @@ export class AppControl {
   private wss = new WebSocketServer({ noServer: true, maxPayload: APP_CONTROL_MAX_PAYLOAD });
   private timer: ReturnType<typeof setInterval> | null = null;
   private subscribeHooks = new Set<(stream: DebugStream, send: (data: unknown) => void) => void>();
-  private answerHooks = new Set<(fingerprint: string, id: string, value: string | boolean | null) => void>();
+  private answerHooks = new Set<(fingerprint: string, answer: BluetoothAnswer) => void>();
 
   // cfg is the live, mutated-in-place Config, so the re-check sees a rotated password.
   constructor(private cfg: Config) {}
@@ -102,7 +102,8 @@ export class AppControl {
     if (m.type === "bluetooth_answer") {
       const { id, value } = m;
       if (typeof id !== "string" || (value !== null && typeof value !== "string" && typeof value !== "boolean")) return;
-      for (const hook of this.answerHooks) hook(sub.fingerprint, id, value);
+      const answer: BluetoothAnswer = { type: "bluetooth_answer", id, value };
+      for (const hook of this.answerHooks) hook(sub.fingerprint, answer);
       return;
     }
     if (m.type !== "subscribe" || !Array.isArray(m.streams)) return;
@@ -126,11 +127,11 @@ export class AppControl {
     this.subscribeHooks.add(cb);
   }
 
-  onBluetoothAnswer(cb: (fingerprint: string, id: string, value: string | boolean | null) => void): void {
+  onBluetoothAnswer(cb: (fingerprint: string, answer: BluetoothAnswer) => void): void {
     this.answerHooks.add(cb);
   }
 
-  sendToSession(fingerprint: string, stream: string, data: unknown): void {
+  sendToSession(fingerprint: string, stream: typeof BLUETOOTH_PROMPT_STREAM, data: unknown): void {
     const raw = JSON.stringify({ stream, data });
     for (const sub of this.subs) if (sub.fingerprint === fingerprint) this.deliver(sub, stream, raw);
   }
@@ -143,7 +144,7 @@ export class AppControl {
     }
   }
 
-  private deliver(sub: Subscriber, stream: string, raw: string): void {
+  private deliver(sub: Subscriber, stream: DebugStream | typeof BLUETOOTH_PROMPT_STREAM, raw: string): void {
     if (sub.ws.readyState !== WebSocket.OPEN) return;
     const buffered = sub.ws.bufferedAmount;
     if (buffered > BUFFER_CLOSE_BYTES) {

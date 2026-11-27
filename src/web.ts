@@ -6,7 +6,8 @@ import { ConfigError, MIN_PASSWORD_LENGTH, applyApiConfig, configSummary, hashPa
 import type { RelayStatus } from "./relay.js";
 import type { ExternalSnapcastStatus } from "./wire-contract.js";
 import type { SoloistControl } from "./supervisor.js";
-import { getSinkCache, refreshSinkCache, reconcileOutputs, listStandaloneSinks, listPipewireSinks, type PwSink } from "./pipewire.js";
+import { getSinkCache, refreshSinkCache, reconcileOutputs, listStandaloneSinks, listPipewireSinks } from "./pipewire.js";
+import type { PwSink } from "./wire-contract.js";
 import { isDockerMode } from "./runtime.js";
 import {
   BluetoothError,
@@ -19,6 +20,7 @@ import {
   pairBluetooth,
   cancelPairing,
   startScan,
+  systemBus,
 } from "./bluetooth.js";
 import { bluetoothView, selectedBluetoothMacs } from "./bluetooth-reconnect.js";
 import { sessionFingerprint } from "./appcontrol.js";
@@ -138,7 +140,7 @@ function failClosed(res: ServerResponse): void {
 
 type BluetoothAction = (address: unknown, fingerprint: string | null) => Promise<void>;
 const BLUETOOTH_ACTIONS: Record<string, BluetoothAction> = {
-  "/api/bluetooth/pair": (address, fingerprint) => pairBluetooth(address, undefined, fingerprint),
+  "/api/bluetooth/pair": (address, fingerprint) => pairBluetooth(address, systemBus, fingerprint),
   "/api/bluetooth/connect": (address) => connectBluetooth(address),
   "/api/bluetooth/disconnect": (address) => disconnectBluetooth(address),
   "/api/bluetooth/forget": (address) => forgetBluetooth(address),

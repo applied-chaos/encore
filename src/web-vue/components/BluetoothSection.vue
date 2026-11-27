@@ -4,19 +4,27 @@ import {
   PhArrowUpRight, PhBluetooth, PhBluetoothConnected, PhBluetoothSlash, PhInfo, PhSpeakerHifi, PhTrash, PhWarning, PhXCircle,
 } from "@phosphor-icons/vue";
 import { useAppControl } from "../composables/useAppControl";
+import { useBluetooth } from "../composables/useBluetooth";
+import { bluezSinkMac, type BluetoothDeviceView, type BluetoothPromptKind, type BluetoothState, type ScanState } from "../../wire-contract.ts";
 
-const TROUBLESHOOTING_URL = "https://github.com/applied-chaos/encore/blob/develop/docs/adr/0033-bluetooth-via-host-bluez-over-system-bus.md";
+const TROUBLESHOOTING_URL = "https://github.com/applied-chaos/encore/blob/develop/site/audio/outputs.md#bluetooth-speakers";
+
+const STATUS_LABEL: Record<BluetoothState, string> = { connected: "Connected", "no-sink": "No audio sink", disconnected: "Disconnected" };
+const STATUS_PILL: Record<BluetoothState, string> = { connected: "ok", "no-sink": "warn", disconnected: "idle" };
+const PROMPT_BODY: Record<BluetoothPromptKind, string> = {
+  pin: "The speaker is asking for a PIN. It's usually in the speaker's manual.",
+  passkey: "The speaker is asking for a 6-digit passkey. It's usually in the speaker's manual or on its display.",
+  confirm: "Does the speaker show this passkey?",
+};
 
 const props = defineProps<{ placement: "docker" | "standalone"; outputDevice?: string }>();
 
-interface BtDevice { address: string; name: string; connected: boolean; selected?: boolean; status?: "connected" | "disconnected" | "no-sink" }
-interface FoundDevice extends BtDevice { paired: boolean }
-interface ScanState { scanning: boolean; endsAt: number | null; devices: FoundDevice[] }
+type BtDevice = Pick<BluetoothDeviceView, "address" | "name" | "connected">;
 type Action = "pair" | "connect" | "disconnect" | "forget";
 
-const available = ref(false);
-const devices = ref<BtDevice[]>([]);
-const loaded = ref(false);
+const { view, loaded, refresh } = useBluetooth();
+const available = computed(() => view.value.available);
+const devices = computed(() => view.value.devices);
 
 const scan = ref<ScanState | null>(null);
 const now = ref(Date.now());
@@ -73,17 +81,6 @@ function cancelPrompt(ev?: Event) {
   answerBluetoothPrompt(bluetoothPrompt.value?.kind === "confirm" ? false : null);
 }
 
-async function refresh() {
-  try {
-    const res = await fetch("/api/bluetooth", { credentials: "same-origin" });
-    const data = res.ok ? await res.json() : null;
-    available.value = data?.available === true;
-    devices.value = data?.devices ?? [];
-  } catch {
-    available.value = false;
-  }
-}
-
 async function post(path: string, body?: object): Promise<{ ok: boolean; error?: string; cancelled?: boolean }> {
   try {
     const res = await fetch(path, {
@@ -132,7 +129,6 @@ async function startScan() {
 
 onMounted(async () => {
   await refresh();
-  loaded.value = true;
   if (!available.value) return;
   await poll();
   if (scan.value?.scanning) timer = setInterval(poll, 1000);
@@ -173,17 +169,15 @@ function confirmForget() {
   if (d) void run("forget", d);
 }
 
-const outputMac = computed(() => /^bluez_output\.([0-9A-Fa-f]{2}(?:_[0-9A-Fa-f]{2}){5})/.exec(props.outputDevice ?? "")?.[1].replace(/_/g, ":").toUpperCase());
-const statusOf = (d: BtDevice) => d.status ?? (d.connected ? "connected" : "disconnected");
-const isOutput = (d: BtDevice) => props.placement === "standalone" && statusOf(d) === "connected" && d.address.toUpperCase() === outputMac.value;
+const outputMac = computed(() => bluezSinkMac(props.outputDevice ?? ""));
+const isOutput = (d: BluetoothDeviceView) => props.placement === "standalone" && d.status === "connected" && d.address.toUpperCase() === outputMac.value;
 </script>
 
 <template>
   <template v-if="loaded">
-    <section v-if="!available && placement === 'docker'" class="card unavail-card">
+    <component :is="placement === 'docker' ? 'section' : 'div'" v-if="!available" :class="placement === 'docker' ? 'card unavail-card' : ''">
       <div class="unavail"><PhBluetoothSlash :size="17" weight="fill" /><span>Bluetooth isn't available: the host has no Bluetooth adapter, or BlueZ isn't running.</span></div>
-    </section>
-    <div v-else-if="!available" class="unavail"><PhBluetoothSlash :size="17" weight="fill" /><span>Bluetooth isn't available: the host has no Bluetooth adapter, or BlueZ isn't running.</span></div>
+    </component>
 
     <component :is="placement === 'docker' ? 'section' : 'div'" v-else :class="placement === 'docker' ? 'card sect' : ''">
       <header v-if="placement === 'docker'" class="sect-head">
@@ -205,22 +199,22 @@ const isOutput = (d: BtDevice) => props.placement === "standalone" && statusOf(d
       <div v-if="devices.length" class="list">
         <div v-for="d in devices" :key="d.address" class="out dev">
           <div class="out-head">
-            <div class="tile" :class="{ live: statusOf(d) !== 'disconnected' }">
-              <PhBluetoothConnected v-if="statusOf(d) !== 'disconnected'" :size="19" weight="fill" />
+            <div class="tile" :class="{ live: d.status !== 'disconnected' }">
+              <PhBluetoothConnected v-if="d.status !== 'disconnected'" :size="19" weight="fill" />
               <PhBluetooth v-else :size="19" weight="fill" />
             </div>
             <div class="meta">
-              <div class="name" :class="{ live: statusOf(d) !== 'disconnected' }">{{ d.name }}</div>
+              <div class="name" :class="{ live: d.status !== 'disconnected' }">{{ d.name }}</div>
               <div class="mac">{{ d.address }}</div>
             </div>
-            <span class="pill" :class="{ ok: statusOf(d) === 'connected', warn: statusOf(d) === 'no-sink', idle: statusOf(d) === 'disconnected' }">{{ statusOf(d) === "connected" ? "Connected" : statusOf(d) === "no-sink" ? "No audio sink" : "Disconnected" }}</span>
+            <span class="pill" :class="STATUS_PILL[d.status]">{{ STATUS_LABEL[d.status] }}</span>
             <div class="acts">
               <span v-if="isOutput(d)" class="pill set">Output device</span>
               <button type="button" class="btn" :disabled="busyAddress !== null && !busy" @click="run(d.connected ? 'disconnect' : 'connect', d)">{{ d.connected ? "Disconnect" : "Connect" }}</button>
               <button type="button" class="btn iconbtn" :aria-label="`Forget ${d.name}`" title="Forget" :disabled="busyAddress !== null && !busy" @click="askForget(d)"><PhTrash :size="16" weight="fill" /></button>
             </div>
           </div>
-          <div v-if="statusOf(d) === 'no-sink'" class="hint warn inrow">
+          <div v-if="d.status === 'no-sink'" class="hint warn inrow">
             <PhWarning :size="16" weight="fill" />
             <div class="grow"><b>Connected, but no audio sink appeared.</b> {{ placement === "docker"
               ? "The host is probably running a Bluetooth-enabled PipeWire or PulseAudio, which takes the speaker away from Encore. Turn off Bluetooth audio on the host, then reconnect."
@@ -278,11 +272,7 @@ const isOutput = (d: BtDevice) => props.placement === "standalone" && statusOf(d
     <dialog ref="promptDlg" class="confirm" aria-labelledby="bt-prompt-title" @cancel="cancelPrompt">
       <template v-if="bluetoothPrompt">
         <h2 id="bt-prompt-title" class="confirm-title">Bluetooth Pairing: {{ bluetoothPrompt.name }}</h2>
-        <p class="confirm-body">{{ bluetoothPrompt.kind === "pin"
-          ? "The speaker is asking for a PIN. It's usually in the speaker's manual."
-          : bluetoothPrompt.kind === "passkey"
-            ? "The speaker is asking for a 6-digit passkey. It's usually in the speaker's manual or on its display."
-            : "Does the speaker show this passkey?" }}</p>
+        <p class="confirm-body">{{ PROMPT_BODY[bluetoothPrompt.kind] }}</p>
         <div v-if="bluetoothPrompt.kind === 'confirm'" class="passkey">{{ passkeyShown }}</div>
         <form v-else @submit.prevent="submitPrompt">
           <label class="flabel" for="bt-prompt-input">{{ bluetoothPrompt.kind === "pin" ? "PIN" : "Passkey" }}</label>
@@ -333,9 +323,13 @@ const isOutput = (d: BtDevice) => props.placement === "standalone" && statusOf(d
 .hint { display: flex; gap: 10px; align-items: flex-start; font-size: 12.5px; line-height: 1.5; color: var(--dim); background: var(--sub); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; }
 .hint svg { flex: 0 0 auto; margin-top: 1px; color: var(--faint); }
 .hint b { color: var(--txt); font-weight: 600; }
+.hint a { font-weight: 600; white-space: nowrap; }
+.hint .grow { flex: 1; }
 .hint.bad { background: var(--bad-s); border-color: transparent; color: var(--bad); align-items: center; margin-top: 12px; }
 .hint.bad svg, .hint.bad b { color: var(--bad); }
-.hint .grow { flex: 1; }
+.hint.warn { background: var(--warn-s); color: var(--warn); }
+.hint.warn b, .hint.warn svg { color: var(--warn); }
+.lnk { display: inline-flex; align-items: center; gap: 3px; }
 .inrow { margin: 0 14px 12px; }
 .empty-search { font-size: 13px; color: var(--faint); padding: 10px 0; }
 .linkbtn { background: none; border: none; padding: 0; cursor: pointer; font-size: 12px; font-weight: 600; color: var(--link); font-family: var(--sans); display: inline-flex; align-items: center; gap: 6px; }
@@ -360,16 +354,6 @@ const isOutput = (d: BtDevice) => props.placement === "standalone" && statusOf(d
 .pill.idle { background: var(--line); color: var(--dim); }
 .pill.set { background: var(--ind-s); color: var(--link); }
 .pill.set::before { display: none; }
-
-.hint { display: flex; gap: 10px; align-items: flex-start; font-size: 12.5px; line-height: 1.5; border-radius: 10px; padding: 10px 12px; }
-.hint svg { flex: 0 0 auto; margin-top: 1px; }
-.hint.warn { background: var(--warn-s); color: var(--warn); }
-.hint.warn b, .hint.warn svg { color: var(--warn); }
-.hint.warn b { font-weight: 600; }
-.hint .grow { flex: 1; }
-.hint a { font-weight: 600; white-space: nowrap; }
-.lnk { display: inline-flex; align-items: center; gap: 3px; }
-.inrow { margin: 0 14px 12px; }
 
 .empty { font-size: 13px; color: var(--faint); padding: 18px 0 4px; text-align: center; }
 .unavail { display: flex; align-items: center; gap: 10px; font-size: 13px; color: var(--dim); }

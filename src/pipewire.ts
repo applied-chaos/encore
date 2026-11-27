@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import type { Config } from "./config.js";
 import { MAX_OUTPUT_DELAY_MS } from "./config.js";
 import { makeLog } from "./log.js";
+import type { PwSink } from "./wire-contract.js";
 
 const log = makeLog("pipewire");
 
@@ -45,11 +46,6 @@ const defaultRun: Runner = async (cmd, args) => {
   return stdout;
 };
 
-export interface PwSink {
-  name: string;
-  description: string;
-  bluetooth?: true;
-}
 
 // Audio/Sink nodes from a `pw-dump` JSON array, minus the internal soloist-sink
 // and any `exclude` names. The Snapserver capture node registers as an Audio/Sink

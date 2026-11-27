@@ -81,3 +81,31 @@ export interface BluetoothAnswer {
   id: string;
   value: string | boolean | null;
 }
+
+export const BLUETOOTH_PROMPT_STREAM = "bluetooth_prompt";
+
+export interface BluetoothDevice { address: string; name: string; connected: boolean }
+export type BluetoothState = "connected" | "disconnected" | "no-sink";
+export interface BluetoothDeviceView extends BluetoothDevice { selected: boolean; status: BluetoothState; hasSink: boolean }
+
+// GET /api/bluetooth
+export interface BluetoothView { available: boolean; devices: BluetoothDeviceView[] }
+
+export interface ScanDevice extends BluetoothDevice { paired: boolean }
+// GET /api/bluetooth/scan
+export interface ScanState { scanning: boolean; endsAt: number | null; devices: ScanDevice[] }
+
+// GET /api/pipewire-sinks
+export interface PwSink {
+  name: string;
+  description: string;
+  bluetooth?: true;
+}
+
+const BLUEZ_SINK = /^bluez_output\.([0-9A-Fa-f]{2}(?:_[0-9A-Fa-f]{2}){5})(?:\.|$)/;
+
+// The speaker's MAC (upper-case, colon-separated) from a BlueZ sink's node.name.
+export function bluezSinkMac(nodeName: string): string | null {
+  const m = BLUEZ_SINK.exec(nodeName.trim());
+  return m ? m[1].replace(/_/g, ":").toUpperCase() : null;
+}

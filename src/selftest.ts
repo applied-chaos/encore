@@ -2020,7 +2020,7 @@ await webTest("output rows: absent bluez node becomes a disconnected Bluetooth r
   const rows = buildOutputRows([live], [live.name, gone, "alsa_output.dac", "snapcast"], "snapcast");
   assert.deepEqual(rows, [
     live,
-    { name: gone, description: "F4:4E:FD:61:0B:92", bluetooth: true, gone: true },
+    { name: gone, description: "F4:4E:FD:61:0B:92", mac: "F4:4E:FD:61:0B:92", bluetooth: true, gone: true },
     { name: "alsa_output.dac", description: "alsa_output.dac (not detected)" },
   ], "connected sink kept; vanished bluez node flagged gone with its MAC; other absent sinks keep '(not detected)'; snapcast key skipped");
   assert.deepEqual(buildOutputRows([live], [], "snapcast"), [live], "unselected sink needs no extra row");
@@ -3616,7 +3616,7 @@ await test("bluetooth status: connected without a bluez_output node is no-sink, 
   const view = (sinks: { name: string; description: string }[]) => bluetoothView(devices, sinks, sel).map((d) => [d.status, d.selected]);
   assert.deepEqual(view([]), [["no-sink", true], ["disconnected", true], ["connected", false]]);
   assert.deepEqual(view([{ name: SPEAKER_NODE, description: "JBL" }]), [["connected", true], ["disconnected", true], ["connected", false]]);
-  assert.deepEqual(Object.keys(bluetoothView(devices, [], sel)[0]).sort(), ["address", "connected", "name", "selected", "status"]);
+  assert.deepEqual(Object.keys(bluetoothView(devices, [], sel)[0]).sort(), ["address", "connected", "hasSink", "name", "selected", "status"]);
 });
 
 await test("bluetooth state is not an input to Proxy Status (and so not to the Menu badge)", () => {

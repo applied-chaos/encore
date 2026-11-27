@@ -1,6 +1,8 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, useId } from "vue";
-import { buildOutputRows, type PwSink } from "../lib/outputRows";
+import { computed, onMounted, ref, useId, watch } from "vue";
+import { buildOutputRows, type OutputRow } from "../lib/outputRows";
+import type { PwSink } from "../../wire-contract";
+import { useBluetooth } from "../composables/useBluetooth";
 import { useConfig } from "../composables/useConfig";
 import ToggleSwitch from "../components/ToggleSwitch.vue";
 import SectionCard from "../components/SectionCard.vue";
@@ -45,20 +47,8 @@ async function refresh(force = false) {
 }
 onMounted(() => refresh());
 
-const btStatus = ref<Record<string, string>>({});
-const btNames = ref<Record<string, string>>({});
-onMounted(async () => {
-  try {
-    const res = await fetch("/api/bluetooth", { credentials: "same-origin" });
-    const data = res.ok ? await res.json() : null;
-    const devs: { address: string; name: string; status?: string }[] = data?.devices ?? [];
-    btStatus.value = Object.fromEntries(devs.map((d) => [d.address.toUpperCase(), d.status ?? ""]));
-    btNames.value = Object.fromEntries(devs.map((d) => [d.address.toUpperCase(), d.name]));
-  } catch {
-    btStatus.value = {};
-    btNames.value = {};
-  }
-});
+const { byMac, sinkEpoch, loaded: btLoaded } = useBluetooth();
+watch([btLoaded, sinkEpoch], (_now, [wasLoaded]) => { if (wasLoaded) void refresh(true); });
 
 const refreshedLabel = computed(() =>
   refreshedAt.value ? `Updated ${new Date(refreshedAt.value).toLocaleTimeString()}` : "",
@@ -66,17 +56,19 @@ const refreshedLabel = computed(() =>
 
 // Switched-on outputs PipeWire doesn't report (e.g. an unplugged DAC) still get a row,
 // so they can be switched off without editing the Config File.
-const rows = computed<PwSink[]>(() => buildOutputRows(sinks.value, c.audio.outputs, SNAPCAST_KEY));
+const rows = computed<OutputRow[]>(() => buildOutputRows(sinks.value, c.audio.outputs, SNAPCAST_KEY));
 
 const btSelected = computed(() => rows.value.filter((s) => s.bluetooth && isOn(s)).length);
 
 const hardwareOn = computed(() => rows.value.some((s) => !s.bluetooth && s.name !== SNAPCAST_KEY && isOn(s)));
 const showDelayHint = computed(() => btSelected.value > 0 && hardwareOn.value);
 
-function kindOf(s: PwSink) {
+const btDevice = (s: OutputRow) => (s.mac ? byMac.value.get(s.mac) : undefined);
+
+function kindOf(s: OutputRow) {
   if (isSnap(s)) return "Snapcast stream";
   if (s.gone) {
-    const status = btStatus.value[s.description.toUpperCase()];
+    const status = btDevice(s)?.status;
     return status === "no-sink" ? "Bluetooth speaker · connected, no audio sink" : "Bluetooth speaker · disconnected, reconnecting";
   }
   return s.bluetooth ? "Bluetooth speaker" : "Hardware sink";
@@ -133,7 +125,7 @@ function setDelay(name: string, v: string) {
             <PhSpeakerHifi v-else :size="19" weight="fill" />
           </div>
           <div class="meta">
-            <div class="name">{{ s.gone ? btNames[s.description.toUpperCase()] ?? s.description : s.description }}</div>
+            <div class="name">{{ s.gone ? btDevice(s)?.name ?? s.description : s.description }}</div>
             <div class="kind">{{ kindOf(s) }}</div>
           </div>
           <ToggleSwitch :on="isOn(s)" :label="`${s.description} output`" @toggle="toggle(s)" />
@@ -173,8 +165,7 @@ function setDelay(name: string, v: string) {
 .hint svg { flex: 0 0 auto; margin-top: 1px; }
 .hint { background: var(--sub); border: 1px solid var(--line); color: var(--dim); }
 .hint b { color: var(--txt); font-weight: 600; }
-.hint.warn { background: var(--warn-s); color: var(--warn); }
-.hint.warn { border-color: transparent; }
+.hint.warn { background: var(--warn-s); border-color: transparent; color: var(--warn); }
 .hint.warn b { color: var(--warn); }
 
 .out { border: 1px solid var(--line); border-radius: 12px; background: var(--sub); overflow: hidden; }

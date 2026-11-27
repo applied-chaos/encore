@@ -7,11 +7,12 @@ import TextField from "../../components/TextField.vue";
 import SecretRow from "../../components/SecretRow.vue";
 import ToggleSwitch from "../../components/ToggleSwitch.vue";
 import BluetoothSection from "../../components/BluetoothSection.vue";
+import { useBluetoothState } from "../../composables/useBluetooth";
+import { bluezSinkMac, type PwSink } from "../../../wire-contract.ts";
 
 const { config, summary, secretSet, loaded } = useConfig();
 const c = config as any;
 
-interface PwSink { name: string; description: string }
 const sinks = ref<PwSink[]>([]);
 const sinksLoading = ref(false);
 
@@ -27,25 +28,18 @@ async function loadSinks() {
   }
 }
 
-const btNames = ref<Record<string, string>>({});
-async function loadBtNames() {
-  try {
-    const r = await fetch("/api/bluetooth", { credentials: "same-origin" });
-    const devs: { address: string; name: string }[] = r.ok ? ((await r.json()).devices ?? []) : [];
-    btNames.value = Object.fromEntries(devs.map((d) => [d.address.toUpperCase().replace(/:/g, "_"), d.name]));
-  } catch {
-    btNames.value = {};
-  }
-}
+// BluetoothSection (standalone only) owns the /api/bluetooth poll; this page only reads it.
+const { byMac, sinkEpoch, loaded: btLoaded } = useBluetoothState();
 
-watch(loaded, (ok) => { if (ok && !summary.dockerMode) { loadSinks(); loadBtNames(); } }, { immediate: true });
+watch(loaded, (ok) => { if (ok && !summary.dockerMode) loadSinks(); }, { immediate: true });
+watch([btLoaded, sinkEpoch], (_now, [wasLoaded]) => { if (wasLoaded && !summary.dockerMode) loadSinks(); });
 
 const deviceOptions = computed(() => {
   const opts = sinks.value.map((s) => ({ value: s.name, label: s.description || s.name }));
   const cur = String(c.soloist?.pipewireDevice ?? "");
   if (cur && !opts.some((o) => o.value === cur)) {
-    const mac = /^bluez_output\.([0-9A-Fa-f]{2}(?:_[0-9A-Fa-f]{2}){5})/.exec(cur)?.[1].toUpperCase();
-    opts.push({ value: cur, label: `${(mac && btNames.value[mac]) || cur} (not detected)` });
+    const mac = bluezSinkMac(cur);
+    opts.push({ value: cur, label: `${(mac && byMac.value.get(mac)?.name) || cur} (not detected)` });
   }
   return opts;
 });

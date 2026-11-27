@@ -23,4 +23,8 @@ interfaces and exporting local ones.
   may fail to build; npm tolerates that.
 - Each `/api/bluetooth` request opens a short-lived system-bus connection and closes it. A missing
   bus, missing `org.bluez` or missing adapter all read as "unavailable", never as an error.
+- A scan is the one exception. BlueZ ties discovery to the D-Bus client that called
+  `StartDiscovery` and ends it when that client disconnects, so a scan holds its connection for its
+  duration (20 s). Starting a Bluetooth Pairing ends a running scan through that same connection;
+  `StopDiscovery` from any other connection fails.
 - Tests run against a fake `org.bluez` on a private `dbus-daemon`, so no Bluetooth hardware is needed.

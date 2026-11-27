@@ -1,7 +1,7 @@
 import dbus from "dbus-next";
 import { tryRegisterAgent } from "./bluetooth-agent.js";
+import type { BluetoothDevice, ScanDevice, ScanState } from "./wire-contract.js";
 
-export interface BluetoothDevice { address: string; name: string; connected: boolean }
 export interface BluetoothStatus { available: boolean; devices: BluetoothDevice[] }
 
 export type BusConnect = () => dbus.MessageBus;
@@ -27,22 +27,28 @@ function isAudio(d: Props): boolean {
   return ((d.UUIDs?.value as string[] | undefined) ?? []).includes(A2DP_SINK_UUID);
 }
 
+function audioDevicesOn(objects: Managed, adapter: string): Props[] {
+  return Object.entries(objects)
+    .filter(([path, ifaces]) => path.startsWith(`${adapter}/`) && ifaces["org.bluez.Device1"] && isAudio(ifaces["org.bluez.Device1"]))
+    .map(([, ifaces]) => ifaces["org.bluez.Device1"]);
+}
+
+function displayName(d: Props): string {
+  return String(d.Alias?.value || d.Name?.value || "");
+}
+
+function toDevice(d: Props): BluetoothDevice {
+  const address = String(d.Address?.value ?? "");
+  return { address, name: displayName(d) || address, connected: d.Connected?.value === true };
+}
+
+const byName = (a: { name: string }, b: { name: string }) => a.name.localeCompare(b.name);
+
 export function parseBluetooth(objects: Managed): BluetoothStatus {
   const adapter = lowestIndexAdapter(objects);
   if (!adapter) return UNAVAILABLE;
-  const devices: BluetoothDevice[] = [];
-  for (const [path, ifaces] of Object.entries(objects)) {
-    const d = ifaces["org.bluez.Device1"];
-    if (!d || !path.startsWith(`${adapter}/`) || d.Paired?.value !== true || !isAudio(d)) continue;
-    const address = String(d.Address?.value ?? "");
-    devices.push({
-      address,
-      name: String(d.Alias?.value || d.Name?.value || address),
-      connected: d.Connected?.value === true,
-    });
-  }
-  devices.sort((a, b) => a.name.localeCompare(b.name));
-  return { available: true, devices };
+  const devices = audioDevicesOn(objects, adapter).filter((d) => d.Paired?.value === true).map(toDevice);
+  return { available: true, devices: devices.sort(byName) };
 }
 
 const ACTION_TIMEOUT_MS = 30_000;
@@ -53,9 +59,6 @@ const CANCEL_ERRORS = new Set(["org.bluez.Error.AuthenticationCanceled", "org.bl
 const PAIR_TIMEOUT_MS = 120_000;
 
 export const scanTiming = { durationMs: 20_000 };
-
-export interface ScanDevice extends BluetoothDevice { paired: boolean }
-export interface ScanState { scanning: boolean; endsAt: number | null; devices: ScanDevice[] }
 
 export type BluetoothErrorKind = "busy" | "auth" | "bad-address" | "not-found" | "cancelled" | "failed";
 export class BluetoothError extends Error {
@@ -105,28 +108,20 @@ export async function listBluetooth(connect: BusConnect = systemBus): Promise<Bl
   }
 }
 
-function displayName(d: Props): string {
-  return String(d.Alias?.value || d.Name?.value || "");
-}
-
 export function parseScan(objects: Managed): ScanDevice[] {
   const adapter = lowestIndexAdapter(objects);
   if (!adapter) return [];
   const devices: ScanDevice[] = [];
-  for (const [path, ifaces] of Object.entries(objects)) {
-    const d = ifaces["org.bluez.Device1"];
-    if (!d || !path.startsWith(`${adapter}/`) || !isAudio(d)) continue;
+  for (const d of audioDevicesOn(objects, adapter)) {
     const paired = d.Paired?.value === true;
     const name = displayName(d);
     if (!paired && (name === "" || MAC_SHAPED_NAME.test(name))) continue;
-    const address = String(d.Address?.value ?? "");
-    devices.push({ address, name: name || address, paired, connected: d.Connected?.value === true });
+    devices.push({ ...toDevice(d), paired });
   }
-  devices.sort((a, b) => a.name.localeCompare(b.name));
-  return devices;
+  return devices.sort(byName);
 }
 
-function failure(err: unknown, what: string): BluetoothError {
+function toBluetoothError(err: unknown, what: string): BluetoothError {
   if (err instanceof BluetoothError) return err;
   const type = (err as { type?: string }).type;
   if (type && REJECTED_ERRORS.has(type)) return new BluetoothError("auth", "The speaker rejected the PIN or passkey");
@@ -142,7 +137,7 @@ function withTimeout<T>(p: Promise<T>, what: string, ms = ACTION_TIMEOUT_MS): Pr
   });
   p.catch(() => {});
   return Promise.race([p, late]).finally(() => clearTimeout(timer)).catch((err) => {
-    throw failure(err, what);
+    throw toBluetoothError(err, what);
   });
 }
 
@@ -151,7 +146,7 @@ async function getIface(bus: dbus.MessageBus, path: string, name: string) {
   return obj.getInterface(name);
 }
 
-async function adapterPath(session: Session): Promise<string> {
+function adapterPath(session: Session): string {
   const path = lowestIndexAdapter(session.objects);
   if (!path) throw new BluetoothError("failed", "No Bluetooth adapter is available");
   return path;
@@ -162,7 +157,7 @@ async function setProp(bus: dbus.MessageBus, path: string, iface: string, name: 
   await props.Set(iface, name, value);
 }
 
-const scan: { scanning: boolean; timer?: NodeJS.Timeout; endsAt: number | null; stop?: () => Promise<void> } = { scanning: false, endsAt: null };
+const scanState: { scanning: boolean; timer?: NodeJS.Timeout; endsAt: number | null; stop?: () => Promise<void> } = { scanning: false, endsAt: null };
 
 const heldDisconnected = new Set<string>();
 
@@ -189,43 +184,43 @@ async function refreshDevices(connect: BusConnect): Promise<ScanDevice[]> {
 
 export async function getScan(connect: BusConnect = systemBus): Promise<ScanState> {
   const devices = await refreshDevices(connect);
-  return { scanning: scan.scanning, endsAt: scan.endsAt, devices };
+  return { scanning: scanState.scanning, endsAt: scanState.endsAt, devices };
 }
 
 export async function startScan(
   connect: BusConnect = systemBus,
   durationMs = scanTiming.durationMs,
 ): Promise<{ started: boolean; scanning: true; endsAt: number }> {
-  if (scan.scanning) return { started: false, scanning: true, endsAt: scan.endsAt! };
-  scan.scanning = true;
-  scan.endsAt = Date.now() + durationMs;
+  if (scanState.scanning) return { started: false, scanning: true, endsAt: scanState.endsAt! };
+  scanState.scanning = true;
+  scanState.endsAt = Date.now() + durationMs;
   let session: Session | undefined;
   let adapter: Awaited<ReturnType<typeof getIface>> | undefined;
   let finished = false;
   const finish = async () => {
     if (finished) return;
     finished = true;
-    scan.stop = undefined;
-    clearTimeout(scan.timer);
+    scanState.stop = undefined;
+    clearTimeout(scanState.timer);
     try { await adapter?.StopDiscovery(); } catch {}
     session?.close();
-    scan.scanning = false;
-    scan.endsAt = null;
+    scanState.scanning = false;
+    scanState.endsAt = null;
   };
   try {
     session = await openSession(connect);
-    const path = await adapterPath(session);
+    const path = adapterPath(session);
     const props = session.objects[path]["org.bluez.Adapter1"];
     if (props.Powered?.value !== true) await setProp(session.bus, path, "org.bluez.Adapter1", "Powered", new dbus.Variant("b", true));
     adapter = await getIface(session.bus, path, "org.bluez.Adapter1");
     await adapter.StartDiscovery();
     session.bus.on("error", () => void finish());
-    scan.timer = setTimeout(() => void finish(), durationMs);
-    scan.stop = finish;
-    return { started: true, scanning: true, endsAt: scan.endsAt };
+    scanState.timer = setTimeout(() => void finish(), durationMs);
+    scanState.stop = finish;
+    return { started: true, scanning: true, endsAt: scanState.endsAt };
   } catch (err) {
     await finish();
-    throw failure(err, "Could not start scanning");
+    throw toBluetoothError(err, "Could not start scanning");
   }
 }
 
@@ -248,7 +243,7 @@ function validAddress(address: unknown): string {
   return address.toUpperCase();
 }
 
-async function onDevice<T>(
+async function withDevice<T>(
   address: unknown,
   connect: BusConnect,
   fn: (session: Session, adapter: string, device: { path: string; props: Props }) => Promise<T>,
@@ -258,10 +253,10 @@ async function onDevice<T>(
   try {
     session = await openSession(connect);
   } catch (err) {
-    throw failure(err, "Bluetooth is not available");
+    throw toBluetoothError(err, "Bluetooth is not available");
   }
   try {
-    return await fn(session, await adapterPath(session), findDevice(session, mac));
+    return await fn(session, adapterPath(session), findDevice(session, mac));
   } finally {
     session.close();
   }
@@ -275,7 +270,7 @@ export async function cancelPairing(connect: BusConnect = systemBus): Promise<vo
   if (!current) return;
   current.cancelled = true;
   try {
-    await onDevice(current.address, connect, async (session, _adapter, device) => {
+    await withDevice(current.address, connect, async (session, _adapter, device) => {
       const dev = await getIface(session.bus, device.path, "org.bluez.Device1");
       await dev.CancelPairing();
     });
@@ -288,7 +283,7 @@ export async function pairBluetooth(address: unknown, connect: BusConnect = syst
   const state = { address: mac, cancelled: false };
   pairing = state;
   try {
-    await onDevice(address, connect, async (session, adapter, device) => {
+    await withDevice(address, connect, async (session, adapter, device) => {
       const wasPaired = device.props.Paired?.value === true;
       let paired = wasPaired;
       const dev = await getIface(session.bus, device.path, "org.bluez.Device1");
@@ -300,7 +295,7 @@ export async function pairBluetooth(address: unknown, connect: BusConnect = syst
           });
       try {
         if (!wasPaired) {
-          await scan.stop?.();
+          await scanState.stop?.();
           if (state.cancelled) throw new BluetoothError("cancelled", CANCELLED);
           await withTimeout(dev.Pair().catch((err: { type?: string }) => {
             if (err.type !== "org.bluez.Error.AlreadyExists") throw err;
@@ -317,7 +312,7 @@ export async function pairBluetooth(address: unknown, connect: BusConnect = syst
           try { await (await getIface(session.bus, adapter, "org.bluez.Adapter1")).RemoveDevice(device.path); } catch {}
         }
         if (state.cancelled && !paired) throw new BluetoothError("cancelled", CANCELLED);
-        throw failure(err, "Bluetooth Pairing failed");
+        throw toBluetoothError(err, "Bluetooth Pairing failed");
       } finally {
         await unregister();
       }
@@ -329,7 +324,7 @@ export async function pairBluetooth(address: unknown, connect: BusConnect = syst
 
 export async function connectBluetooth(address: unknown, connect: BusConnect = systemBus): Promise<void> {
   const mac = validAddress(address);
-  await onDevice(mac, connect, async (session, _adapter, device) => {
+  await withDevice(mac, connect, async (session, _adapter, device) => {
     const dev = await getIface(session.bus, device.path, "org.bluez.Device1");
     await withTimeout(dev.Connect(), "Could not connect");
   });
@@ -340,7 +335,7 @@ export async function disconnectBluetooth(address: unknown, connect: BusConnect 
   const mac = validAddress(address);
   heldDisconnected.add(mac);
   try {
-    await onDevice(mac, connect, async (session, _adapter, device) => {
+    await withDevice(mac, connect, async (session, _adapter, device) => {
       const dev = await getIface(session.bus, device.path, "org.bluez.Device1");
       await withTimeout(dev.Disconnect(), "Could not disconnect");
     });
@@ -352,7 +347,7 @@ export async function disconnectBluetooth(address: unknown, connect: BusConnect 
 
 export async function forgetBluetooth(address: unknown, connect: BusConnect = systemBus): Promise<void> {
   const mac = validAddress(address);
-  await onDevice(mac, connect, async (session, adapter, device) => {
+  await withDevice(mac, connect, async (session, adapter, device) => {
     const a = await getIface(session.bus, adapter, "org.bluez.Adapter1");
     await withTimeout(a.RemoveDevice(device.path), "Could not forget the speaker");
   });
