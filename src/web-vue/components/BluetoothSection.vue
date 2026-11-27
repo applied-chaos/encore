@@ -65,7 +65,7 @@ const isOutput = (d: BtDevice) => props.placement === "standalone" && statusOf(d
             <div class="grow"><b>Connected, but no audio sink appeared.</b> {{ placement === "docker"
               ? "The host is probably running a Bluetooth-enabled PipeWire or PulseAudio, which takes the speaker away from Encore. Turn off Bluetooth audio on the host, then reconnect."
               : "PipeWire on the host didn't create a sink for this speaker. Check that PipeWire's Bluetooth support is installed, then reconnect." }}
-              <a class="lnk" :href="TROUBLESHOOTING_URL" target="_blank" rel="noopener">Troubleshooting <PhArrowUpRight :size="12" weight="bold" /></a></div>
+              <a class="lnk" :href="TROUBLESHOOTING_URL" target="_blank" rel="noopener">Troubleshooting <PhArrowUpRight :size="16" weight="fill" /></a></div>
           </div>
         </div>
       </div>
@@ -79,7 +79,7 @@ const isOutput = (d: BtDevice) => props.placement === "standalone" && statusOf(d
 .sect-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 14px; margin-bottom: 16px; }
 .sect-title { font-family: var(--disp); font-size: 16px; font-weight: 700; letter-spacing: -.01em; }
 .sect-sub { font-size: 12.5px; color: var(--dim); margin-top: 2px; }
-.dev-label { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+.dev-label { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; min-height: 20px; }
 
 .list { display: flex; flex-direction: column; gap: 10px; }
 .out { border: 1px solid var(--line); border-radius: 12px; background: var(--sub); overflow: hidden; }
@@ -102,7 +102,8 @@ const isOutput = (d: BtDevice) => props.placement === "standalone" && statusOf(d
 .hint { display: flex; gap: 10px; align-items: flex-start; font-size: 12.5px; line-height: 1.5; border-radius: 10px; padding: 10px 12px; }
 .hint svg { flex: 0 0 auto; margin-top: 1px; }
 .hint.warn { background: var(--warn-s); color: var(--warn); }
-.hint.warn b { font-weight: 600; color: var(--warn); }
+.hint.warn b, .hint.warn svg { color: var(--warn); }
+.hint.warn b { font-weight: 600; }
 .hint .grow { flex: 1; }
 .hint a { font-weight: 600; white-space: nowrap; }
 .lnk { display: inline-flex; align-items: center; gap: 3px; }

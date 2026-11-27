@@ -46,13 +46,17 @@ async function refresh(force = false) {
 onMounted(() => refresh());
 
 const btStatus = ref<Record<string, string>>({});
+const btNames = ref<Record<string, string>>({});
 onMounted(async () => {
   try {
     const res = await fetch("/api/bluetooth", { credentials: "same-origin" });
     const data = res.ok ? await res.json() : null;
-    btStatus.value = Object.fromEntries((data?.devices ?? []).map((d: { address: string; status?: string }) => [d.address.toUpperCase(), d.status ?? ""]));
+    const devs: { address: string; name: string; status?: string }[] = data?.devices ?? [];
+    btStatus.value = Object.fromEntries(devs.map((d) => [d.address.toUpperCase(), d.status ?? ""]));
+    btNames.value = Object.fromEntries(devs.map((d) => [d.address.toUpperCase(), d.name]));
   } catch {
     btStatus.value = {};
+    btNames.value = {};
   }
 });
 
@@ -129,7 +133,7 @@ function setDelay(name: string, v: string) {
             <PhSpeakerHifi v-else :size="19" weight="fill" />
           </div>
           <div class="meta">
-            <div class="name">{{ s.description }}</div>
+            <div class="name">{{ s.gone ? btNames[s.description.toUpperCase()] ?? s.description : s.description }}</div>
             <div class="kind">{{ kindOf(s) }}</div>
           </div>
           <ToggleSwitch :on="isOn(s)" :label="`${s.description} output`" @toggle="toggle(s)" />
