@@ -3696,6 +3696,27 @@ await test("bluetooth pairing: Pair, Trusted, then Connect, with the sink path t
   });
 });
 
+await test("bluetooth pairing: the paired speaker's bluez_output sink is flagged Bluetooth and selectable in both modes", async () => {
+  const objs: Objs = Object.fromEntries([ADAPTER(HCI0), btDevice(HCI0, SPEAKER, { name: "JBL Flip 6", paired: false })]);
+  await withDbus(objs, async (addr, owner) => {
+    exportAdapter(owner, objs);
+    const dev = exportDevice(owner, objs, SPEAKER);
+    await pairBluetooth(SPEAKER.toLowerCase(), btConnect(addr));
+    assert.deepEqual(dev.calls, ["Pair", "Connect trusted=true"]);
+    assert.equal(dev.Trusted, true);
+  });
+  const node = `bluez_output.${SPEAKER.replace(/:/g, "_")}.1`;
+  const dump = JSON.stringify([
+    { info: { props: { "media.class": "Audio/Sink", "node.name": node, "node.description": "JBL Flip 6" } } },
+  ]);
+  const sink = { name: node, description: "JBL Flip 6", bluetooth: true };
+  assert.deepEqual(parseSinks(dump), [sink], "parseSinks flags the bluez_output node Bluetooth by name alone");
+  if (!outputRowsMod) return;
+  const { buildOutputRows } = outputRowsMod as { buildOutputRows: (s: unknown[], o: string[], k: string) => unknown };
+  assert.deepEqual(buildOutputRows(parseSinks(dump, ["Spotify"]), [node], SNAPCAST_KEY), [sink], "Docker: Audio Outputs row is the live, selected sink (not gone)");
+  assert.deepEqual(parseSinks(dump).map((s) => s.name), [node], "standalone: dropdown options are these sink names verbatim (SettingsSoloist maps sinks to {value: name})");
+});
+
 await test("bluetooth pairing: a second concurrent Bluetooth Pairing is refused, and the lock is released afterwards", async () => {
   const objs: Objs = Object.fromEntries([ADAPTER(HCI0), btDevice(HCI0, SPEAKER, { name: "JBL Flip 6", paired: false })]);
   await withDbus(objs, async (addr, owner) => {

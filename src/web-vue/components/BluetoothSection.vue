@@ -165,8 +165,8 @@ const isOutput = (d: BtDevice) => props.placement === "standalone" && statusOf(d
             <span class="pill" :class="{ ok: statusOf(d) === 'connected', warn: statusOf(d) === 'no-sink', idle: statusOf(d) === 'disconnected' }">{{ statusOf(d) === "connected" ? "Connected" : statusOf(d) === "no-sink" ? "No audio sink" : "Disconnected" }}</span>
             <div class="acts">
               <span v-if="isOutput(d)" class="pill set">Output device</span>
-              <button type="button" class="btn" :disabled="busyAddress !== null" @click="run(d.connected ? 'disconnect' : 'connect', d)">{{ d.connected ? "Disconnect" : "Connect" }}</button>
-              <button type="button" class="btn iconbtn" :aria-label="`Forget ${d.name}`" title="Forget" :disabled="busyAddress !== null" @click="askForget(d)"><PhTrash :size="16" weight="fill" /></button>
+              <button type="button" class="btn" :disabled="busyAddress !== null && !busy" @click="run(d.connected ? 'disconnect' : 'connect', d)">{{ d.connected ? "Disconnect" : "Connect" }}</button>
+              <button type="button" class="btn iconbtn" :aria-label="`Forget ${d.name}`" title="Forget" :disabled="busyAddress !== null && !busy" @click="askForget(d)"><PhTrash :size="16" weight="fill" /></button>
             </div>
           </div>
           <div v-if="statusOf(d) === 'no-sink'" class="hint warn inrow">
@@ -262,7 +262,7 @@ const isOutput = (d: BtDevice) => props.placement === "standalone" && statusOf(d
 .hint .grow { flex: 1; }
 .inrow { margin: 0 14px 12px; }
 .empty-search { font-size: 13px; color: var(--faint); padding: 10px 0; }
-.linkbtn { background: none; border: none; padding: 0; cursor: pointer; font-size: 12px; font-weight: 600; color: var(--link); font-family: var(--sans); }
+.linkbtn { background: none; border: none; padding: 0; cursor: pointer; font-size: 12px; font-weight: 600; color: var(--link); font-family: var(--sans); display: inline-flex; align-items: center; gap: 6px; }
 .linkbtn:disabled { color: var(--faint); cursor: default; }
 .confirm {
   border: 1px solid var(--line2); border-radius: 16px; background: var(--card); color: var(--txt);
