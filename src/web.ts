@@ -215,7 +215,6 @@ async function handleBluetooth(res: ServerResponse, cfg: Config): Promise<void> 
     try {
       sinks = isDockerMode() ? await listPipewireSinks(cfg) : await listStandaloneSinks();
     } catch {
-      // no sink list: selected connected devices read as "no-sink"
     }
   }
   json(res, 200, { available: status.available, devices: bluetoothView(status.devices, sinks, selectedBluetoothMacs(cfg)) });

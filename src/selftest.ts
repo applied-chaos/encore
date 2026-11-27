@@ -3418,7 +3418,6 @@ FakeDevice1.configureMembers({ methods: { Connect: { inSignature: "", outSignatu
 const SPEAKER = "4C:87:5D:12:A0:3F";
 const SPEAKER_NODE = "bluez_output.4C_87_5D_12_A0_3F.1";
 
-// One disconnected speaker whose Connect fails `failures` times, then flips Connected to true.
 async function withSpeaker(failures: number, fn: (addr: string, dev: FakeDevice1, cfgFor: (outs: string[]) => ReturnType<typeof defaultConfig>) => Promise<void>) {
   const [path, ifaces] = btDevice("/org/bluez/hci0", SPEAKER, { name: "JBL Flip 6" });
   const objs: Record<string, Record<string, Record<string, dbus.Variant>>> = Object.fromEntries([ADAPTER("/org/bluez/hci0")]);

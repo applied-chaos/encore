@@ -56,7 +56,6 @@ export function startBluetoothReconnector(cfg: Config, opts: ReconnectorOptions 
   const retry = new Map<string, { nextAt: number; delay: number }>();
   let inflight: Promise<void> | null = null;
 
-  // A powered-off speaker is normal: failures are swallowed and never surface anywhere.
   const run = async () => {
     try {
       const selected = selectedBluetoothMacs(cfg, (opts.docker ?? isDockerMode)(), (opts.override ?? getPipewireDeviceOverride)());
