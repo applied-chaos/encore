@@ -48,6 +48,7 @@ function ask(
 ): Promise<string | number | boolean> {
   if (!fingerprint || !channel) return Promise.reject(canceled());
   const owner = fingerprint;
+  pending?.settle({ error: canceled() });
   return new Promise((resolve, reject) => {
     const id = randomUUID();
     const finish = (outcome: Parameters<Pending["settle"]>[0]) => {
