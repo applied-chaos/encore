@@ -38,14 +38,16 @@ export function buildArgv(cfg: Config): string[] {
   return argv;
 }
 
-// node.dont-fallback makes WirePlumber leave the stream unlinked (silent) when its target sink
-// vanishes, instead of re-linking it to the default sink; it re-links when the sink returns.
+// node.dont-fallback stops WirePlumber re-linking the stream to the default sink when its target
+// vanishes; without node.linger, WirePlumber 0.5 destroys such a stream instead of waiting.
+const PIN_PROPS = "node.dont-fallback=true node.linger=true";
+
 export function buildEnv(cfg: Config): NodeJS.ProcessEnv {
   const device = cfg.soloist.pipewireDevice || getPipewireDeviceOverride();
   if (isDockerMode() || !device) return process.env;
   const existing = process.env.PIPEWIRE_PROPS?.trim();
   const inner = existing?.replace(/^\{/, "").replace(/\}$/, "").trim();
-  const props = inner ? `{ ${inner} node.dont-fallback=true }` : "{ node.dont-fallback=true }";
+  const props = inner ? `{ ${inner} ${PIN_PROPS} }` : `{ ${PIN_PROPS} }`;
   return { ...process.env, PIPEWIRE_PROPS: props };
 }
 

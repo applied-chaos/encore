@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, writeFileSync, readFileSync, readdirSync, utimesSync } from "node:fs";
+import { existsSync, mkdtempSync, writeFileSync, readFileSync, readdirSync, utimesSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createHmac } from "node:crypto";
@@ -1685,7 +1685,7 @@ await test("buildArgv Soloist command line", async () => {
   }
 });
 
-await test("buildEnv pins standalone device with node.dont-fallback; Docker and auto untouched", async () => {
+await test("buildEnv pins standalone device with node.dont-fallback and node.linger; Docker and auto untouched", async () => {
   const mk = (d: string) => ({ soloist: { pipewireDevice: d } }) as unknown as Config;
   try {
     assert.equal(buildEnv(mk("")).PIPEWIRE_PROPS, process.env.PIPEWIRE_PROPS, "no device: unchanged");
@@ -1693,9 +1693,9 @@ await test("buildEnv pins standalone device with node.dont-fallback; Docker and 
     const prev = process.env.PIPEWIRE_PROPS;
     try {
       for (const [given, want] of [
-        ["{ media.role=Music }", "{ media.role=Music node.dont-fallback=true }"],
-        ["media.role=Music", "{ media.role=Music node.dont-fallback=true }"],
-        ["  ", "{ node.dont-fallback=true }"],
+        ["{ media.role=Music }", "{ media.role=Music node.dont-fallback=true node.linger=true }"],
+        ["media.role=Music", "{ media.role=Music node.dont-fallback=true node.linger=true }"],
+        ["  ", "{ node.dont-fallback=true node.linger=true }"],
       ]) {
         process.env.PIPEWIRE_PROPS = given;
         assert.equal(buildEnv(mk("alsa_x")).PIPEWIRE_PROPS, want, `existing ${JSON.stringify(given)}`);
@@ -1708,6 +1708,93 @@ await test("buildEnv pins standalone device with node.dont-fallback; Docker and 
     assert.equal(buildEnv(mk("soloist-sink")).PIPEWIRE_PROPS, process.env.PIPEWIRE_PROPS, "Docker: unchanged");
   } finally {
     setDockerMode(false);
+  }
+});
+
+const onPath = (bin: string) => (process.env.PATH ?? "").split(":").some((d) => d !== "" && existsSync(join(d, bin)));
+const hasPipewire = ["pipewire", "wireplumber", "pw-cli", "pw-cat", "pw-link", "pw-dump", "dbus-daemon"].every(onPath);
+
+async function gatedTest(name: string, ok: boolean, fn: () => Promise<void>) {
+  if (!ok) { skipped++; console.log(`SKIP  ${name}`); return; }
+  await test(name, fn);
+}
+
+await gatedTest("standalone: a vanished chosen sink goes silent (no fallback) and relinks when it returns, against real PipeWire", hasPipewire, async () => {
+  const run = mkdtempSync(join(tmpdir(), "pw-"));
+  const base: NodeJS.ProcessEnv = { ...process.env, XDG_RUNTIME_DIR: run, DBUS_SESSION_BUS_ADDRESS: `unix:path=${join(run, "bus")}` };
+  delete base.PIPEWIRE_PROPS;
+  const procs: ChildProcess[] = [];
+  const bg = (cmd: string, args: string[], env = base) => {
+    const p = spawn(cmd, args, { env, stdio: [cmd === "pw-cat" ? "pipe" : "ignore", "ignore", "ignore"] });
+    procs.push(p);
+    return p;
+  };
+  const out = (cmd: string, args: string[]) => new Promise<string>((resolve, reject) => {
+    const p = spawn(cmd, args, { env: base, stdio: ["ignore", "pipe", "ignore"] });
+    let s = "";
+    p.stdout!.on("data", (d) => { s += d; });
+    p.on("error", reject);
+    p.on("close", () => resolve(s));
+  });
+  const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+  const until = async (what: string, cond: () => Promise<boolean>) => {
+    for (let i = 0; i < 40; i++) { if (await cond()) return; await sleep(100); }
+    assert.fail(`timed out waiting for ${what}`);
+  };
+  const linksOf = async (node: string) => {
+    const lines = (await out("pw-link", ["-lo"])).split("\n");
+    const targets: string[] = [];
+    let mine = false;
+    for (const l of lines) {
+      if (!/^\s/.test(l)) mine = l.startsWith(`${node}:`);
+      else if (mine) { const m = /->\s*([^:]+):/.exec(l); if (m) targets.push(m[1]); }
+    }
+    return [...new Set(targets)];
+  };
+  const nodeId = async (name: string) => {
+    const objs = JSON.parse(await out("pw-dump", [])) as { id: number; info?: { props?: Record<string, unknown> } }[];
+    return objs.find((o) => o.info?.props?.["node.name"] === name)?.id;
+  };
+  const mkSink = (name: string, priority: number) => out("pw-cli", ["create-node", "adapter",
+    `{ factory.name=support.null-audio-sink node.name=${name} media.class=Audio/Sink object.linger=true audio.position=[FL FR] priority.session=${priority} }`]);
+  const play = (name: string, env: NodeJS.ProcessEnv) =>
+    bg("pw-cat", ["-p", "--target", "chosen", "-P", `{ node.name=${name} }`, "--raw", "--format", "s16", "--rate", "48000", "--channels", "2", "-"], env);
+  try {
+    bg("dbus-daemon", ["--session", `--address=${base.DBUS_SESSION_BUS_ADDRESS}`, "--nofork", "--nopidfile"]);
+    await until("the session bus", async () => readdirSync(run).includes("bus"));
+    bg("pipewire", []);
+    await until("pipewire", async () => readdirSync(run).includes("pipewire-0"));
+    bg("wireplumber", []);
+    await mkSink("fallback", 2000);
+    await mkSink("chosen", 1000);
+    await until("both sinks", async () => (await nodeId("chosen")) !== undefined && (await nodeId("fallback")) !== undefined);
+
+    const pinnedEnv = { ...base, PIPEWIRE_PROPS: buildEnv({ soloist: { pipewireDevice: "chosen" } } as unknown as Config).PIPEWIRE_PROPS };
+    const pinned = play("pinned", pinnedEnv);
+    const control = play("control", base);
+    const zeros = Buffer.alloc(48000 * 4);
+    const feed = setInterval(() => { for (const p of [pinned, control]) p.stdin?.writable && p.stdin.write(zeros); }, 200);
+    pinned.stdin?.on("error", () => {});
+    control.stdin?.on("error", () => {});
+    try {
+      await until("both streams linked to the chosen sink", async () =>
+        (await linksOf("pinned")).join() === "chosen" && (await linksOf("control")).join() === "chosen");
+
+      await out("pw-cli", ["destroy", String(await nodeId("chosen"))]);
+      await until("the unpinned control stream to fall back", async () => (await linksOf("control")).join() === "fallback");
+      assert.deepEqual(await linksOf("pinned"), [], "pinned stream is linked to no sink: silent");
+      assert.notEqual(await nodeId("pinned"), undefined, "pinned stream still exists (not destroyed)");
+      assert.equal(pinned.exitCode, null, "the player was not stopped");
+
+      await mkSink("chosen", 1000);
+      await until("the pinned stream to relink to the returned sink", async () => (await linksOf("pinned")).join() === "chosen");
+      assert.equal(pinned.exitCode, null, "relinked without a restart");
+    } finally {
+      clearInterval(feed);
+    }
+  } finally {
+    for (const p of procs.reverse()) p.kill("SIGKILL");
+    rmSync(run, { recursive: true, force: true });
   }
 });
 
