@@ -29,7 +29,7 @@ import { loadConfig, saveConfig, ensureSecrets, ConfigError, coerceBool, coerceI
 import { renderSnapserverConf, snapStreamSource, writeSnapserverConf, renderConfToFileFromPath } from "./snapserver.js";
 import { signSession, verifySession, parseCookies, sessionUser, webConfigured, SESSION_COOKIE } from "./session.js";
 import { relayView, overlayBootstrap, listenBootstrap, handleWebRequest } from "./web.js";
-import { buildArgv, supervise, SoloistControl, Aborted } from "./supervisor.js";
+import { buildArgv, buildEnv, supervise, SoloistControl, Aborted } from "./supervisor.js";
 import { setPipewireDeviceOverride, setDockerMode, isDockerMode, getPipewireDeviceOverride } from "./runtime.js";
 import { parseMainArgs, applyRuntimeFlags, installShutdownHandlers, armShutdownWatchdog, SHUTDOWN_TIMEOUT_MS } from "./main.js";
 import { rmSync } from "node:fs";
@@ -1664,6 +1664,18 @@ await test("buildArgv Soloist command line", async () => {
       "explicit pipewire_device overrides the Docker pin");
   } finally {
     setPipewireDeviceOverride(""); // reset so later assertions see no pin
+  }
+});
+
+await test("buildEnv pins standalone device with node.dont-fallback; Docker and auto untouched", async () => {
+  const mk = (d: string) => ({ soloist: { pipewireDevice: d } }) as unknown as Config;
+  try {
+    assert.equal(buildEnv(mk("")).PIPEWIRE_PROPS, process.env.PIPEWIRE_PROPS, "no device: unchanged");
+    assert.match(buildEnv(mk("alsa_x")).PIPEWIRE_PROPS ?? "", /node\.dont-fallback=true/, "standalone device: no fallback");
+    setDockerMode(true);
+    assert.equal(buildEnv(mk("soloist-sink")).PIPEWIRE_PROPS, process.env.PIPEWIRE_PROPS, "Docker: unchanged");
+  } finally {
+    setDockerMode(false);
   }
 });
 
