@@ -5,6 +5,7 @@ import { useConfig } from "../composables/useConfig";
 import ToggleSwitch from "../components/ToggleSwitch.vue";
 import SectionCard from "../components/SectionCard.vue";
 import LoadingState from "../components/LoadingState.vue";
+import BluetoothSection from "../components/BluetoothSection.vue";
 import { PhBluetooth, PhBluetoothConnected, PhBroadcast, PhSpeakerHifi, PhWarning } from "@phosphor-icons/vue";
 
 // Synthetic sentinel node.name for the Snapcast toggle (mirrors SNAPCAST_KEY in
@@ -129,6 +130,7 @@ function setDelay(name: string, v: string) {
     <p v-else-if="loaded && sinksLoaded" class="empty">No PipeWire sinks reported. Is the audio path up?</p>
     <LoadingState v-else />
   </SectionCard>
+  <BluetoothSection placement="docker" />
   </div>
 </template>
 

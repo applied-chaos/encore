@@ -52,6 +52,9 @@ import {
   type Spawner,
 } from "./pipewire.js";
 import { reconnectLoop } from "./reconnect.js";
+import { listBluetooth } from "./bluetooth.js";
+import dbus from "dbus-next";
+import { spawn } from "node:child_process";
 
 // Overlay engine lives in src/web/ (browser ESM, copied to dist/web/). Computed
 // specifier so tsc treats it as `any` — it ships no .d.ts.
@@ -3299,6 +3302,144 @@ await test("SoloistRelay: backoff grows between dials while the relay is unreach
   }
 });
 
+
+const A2DP = "0000110b-0000-1000-8000-00805f9b34fb";
+const V = (signature: string, value: unknown) => new dbus.Variant(signature, value);
+const btDevice = (adapter: string, mac: string, o: { name?: string; paired?: boolean; connected?: boolean; uuids?: string[]; icon?: string }) => [
+  `${adapter}/dev_${mac.replace(/:/g, "_")}`,
+  {
+    "org.bluez.Device1": {
+      Address: V("s", mac),
+      Alias: V("s", o.name ?? mac),
+      Paired: V("b", o.paired ?? true),
+      Connected: V("b", o.connected ?? false),
+      UUIDs: V("as", o.uuids ?? [A2DP]),
+      ...(o.icon ? { Icon: V("s", o.icon) } : {}),
+    },
+  },
+] as const;
+
+class FakeObjectManager extends dbus.interface.Interface {
+  objects: Record<string, Record<string, Record<string, dbus.Variant>>> = {};
+  GetManagedObjects() { return this.objects; }
+}
+FakeObjectManager.configureMembers({
+  methods: { GetManagedObjects: { inSignature: "", outSignature: "a{oa{sa{sv}}}" } },
+});
+
+async function withDbus(
+  objects: Record<string, Record<string, Record<string, dbus.Variant>>> | null,
+  fn: (address: string) => Promise<void>,
+) {
+  const daemon = spawn("dbus-daemon", ["--session", "--nofork", "--print-address"], { stdio: ["ignore", "pipe", "inherit"] });
+  const address = await new Promise<string>((resolve, reject) => {
+    daemon.once("error", reject);
+    daemon.stdout!.once("data", (d) => resolve(String(d).trim()));
+  });
+  let owner: dbus.MessageBus | undefined;
+  try {
+    if (objects) {
+      owner = dbus.sessionBus({ busAddress: address });
+      const mgr = new FakeObjectManager("org.freedesktop.DBus.ObjectManager");
+      mgr.objects = objects;
+      owner.export("/", mgr);
+      await owner.requestName("org.bluez", 0);
+    }
+    await fn(address);
+  } finally {
+    owner?.disconnect();
+    daemon.kill();
+  }
+}
+const btConnect = (address: string) => () => dbus.sessionBus({ busAddress: address });
+const ADAPTER = (path: string) => [path, { "org.bluez.Adapter1": { Address: V("s", "00:11:22:33:44:55") } }] as const;
+
+await test("bluetooth: lists paired audio devices with connected state from BlueZ", async () => {
+  const objs = Object.fromEntries([
+    ADAPTER("/org/bluez/hci0"),
+    btDevice("/org/bluez/hci0", "4C:87:5D:12:A0:3F", { name: "JBL Flip 6", connected: true }),
+    btDevice("/org/bluez/hci0", "F4:4E:FD:61:0B:92", { name: "Kitchen Speaker" }),
+    btDevice("/org/bluez/hci0", "AA:AA:AA:AA:AA:01", { name: "Headset by icon", uuids: [], icon: "audio-headset" }),
+    btDevice("/org/bluez/hci0", "AA:AA:AA:AA:AA:02", { name: "Unpaired speaker", paired: false }),
+    btDevice("/org/bluez/hci0", "AA:AA:AA:AA:AA:03", { name: "Keyboard", uuids: ["00001124-0000-1000-8000-00805f9b34fb"], icon: "input-keyboard" }),
+  ]);
+  await withDbus(objs, async (addr) => {
+    const st = await listBluetooth(btConnect(addr));
+    assert.equal(st.available, true);
+    assert.deepEqual(st.devices, [
+      { address: "AA:AA:AA:AA:AA:01", name: "Headset by icon", connected: false },
+      { address: "4C:87:5D:12:A0:3F", name: "JBL Flip 6", connected: true },
+      { address: "F4:4E:FD:61:0B:92", name: "Kitchen Speaker", connected: false },
+    ]);
+  });
+});
+
+await test("bluetooth: BlueZ with an adapter and no devices is available but empty", async () => {
+  await withDbus(Object.fromEntries([ADAPTER("/org/bluez/hci0")]), async (addr) => {
+    assert.deepEqual(await listBluetooth(btConnect(addr)), { available: true, devices: [] });
+  });
+});
+
+await test("bluetooth: no adapter or no BlueZ on the bus reads as unavailable without erroring", async () => {
+  await withDbus({}, async (addr) => {
+    assert.deepEqual(await listBluetooth(btConnect(addr)), { available: false, devices: [] }, "BlueZ with no adapter");
+  });
+  await withDbus(null, async (addr) => {
+    assert.deepEqual(await listBluetooth(btConnect(addr)), { available: false, devices: [] }, "org.bluez absent from the bus");
+  });
+  const dead = () => dbus.sessionBus({ busAddress: "unix:path=/nonexistent/encore-test-bus" });
+  assert.deepEqual(await listBluetooth(dead), { available: false, devices: [] }, "no bus at all");
+});
+
+await test("bluetooth: only the default adapter's devices are listed", async () => {
+  const objs = Object.fromEntries([
+    ADAPTER("/org/bluez/hci1"),
+    ADAPTER("/org/bluez/hci0"),
+    btDevice("/org/bluez/hci0", "4C:87:5D:12:A0:3F", { name: "On default" }),
+    btDevice("/org/bluez/hci1", "F4:4E:FD:61:0B:92", { name: "On second adapter" }),
+  ]);
+  await withDbus(objs, async (addr) => {
+    const st = await listBluetooth(btConnect(addr));
+    assert.deepEqual(st.devices.map((d) => d.name), ["On default"]);
+  });
+});
+
+await test("GET /api/bluetooth requires a Web Session", async () => {
+  const cfg = defaultConfig();
+  cfg.web.username = "admin";
+  cfg.web.password = "pw";
+  cfg.web.sessionSecret = "sess";
+  const get = (headers: Record<string, string>) => {
+    const req = setupReq("GET", "/api/bluetooth");
+    (req as unknown as { headers: Record<string, string> }).headers = headers;
+    const r = fakeRes();
+    handleWebRequest(req, r as unknown as ServerResponse, cfg, "unused");
+    return r;
+  };
+  const unauthed: Record<string, string>[] = [
+    {},
+    { authorization: `Bearer ${cfg.proxy.token}` },
+    { "x-encore-token": cfg.proxy.token },
+  ];
+  for (const headers of unauthed) {
+    const r = get(headers);
+    await r.done;
+    assert.equal(r.statusCode, 401);
+  }
+  await withDbus(Object.fromEntries([ADAPTER("/org/bluez/hci0")]), async (addr) => {
+    const prev = process.env.DBUS_SYSTEM_BUS_ADDRESS;
+    process.env.DBUS_SYSTEM_BUS_ADDRESS = addr;
+    try {
+      const r = get({ cookie: `${SESSION_COOKIE}=${signSession("admin", "sess", cfg.web.password)}` });
+      await r.done;
+      assert.equal(r.statusCode, 200);
+      assert.deepEqual(JSON.parse(r.body), { available: true, devices: [] });
+    } finally {
+      if (prev === undefined) delete process.env.DBUS_SYSTEM_BUS_ADDRESS;
+      else process.env.DBUS_SYSTEM_BUS_ADDRESS = prev;
+    }
+  });
+});
 
 await test("unhandledRejection handler surfaces detached faults", async () => {
   // Own unhandledRejection for this test so the deliberate fault is asserted on a

@@ -8,6 +8,7 @@ import type { ExternalSnapcastStatus } from "./wire-contract.js";
 import type { SoloistControl } from "./supervisor.js";
 import { getSinkCache, refreshSinkCache, reconcileOutputs, listStandaloneSinks } from "./pipewire.js";
 import { isDockerMode } from "./runtime.js";
+import { listBluetooth } from "./bluetooth.js";
 import { restartSnapserver, snapcastNeedsRestart } from "./snapserver.js";
 import { safeStrEqual } from "./util.js";
 import { SESSION_COOKIE, signSession, sessionUser, webConfigured } from "./session.js";
@@ -425,6 +426,11 @@ export function handleWebRequest(
 
   if (path === "/api/pipewire-sinks" && method === "GET") {
     if (apiAuthed(req, res, cfg)) void handlePipewireSinks(req, res, cfg);
+    return true;
+  }
+
+  if (path === "/api/bluetooth" && method === "GET") {
+    if (apiAuthed(req, res, cfg)) void listBluetooth().then((status) => json(res, 200, status));
     return true;
   }
 
