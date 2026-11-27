@@ -52,7 +52,18 @@ import {
   type Spawner,
 } from "./pipewire.js";
 import { reconnectLoop } from "./reconnect.js";
-import { listBluetooth } from "./bluetooth.js";
+import {
+  BluetoothError,
+  connectBluetooth,
+  disconnectBluetooth,
+  forgetBluetooth,
+  getScan,
+  listBluetooth,
+  pairBluetooth,
+  cancelPairing,
+  scanTiming,
+  startScan,
+} from "./bluetooth.js";
 import { startBluetoothReconnector, bluetoothView, selectedBluetoothMacs, RECONNECT_BASE_MS, RECONNECT_MAX_MS } from "./bluetooth-reconnect.js";
 import dbus from "dbus-next";
 import { spawn } from "node:child_process";
@@ -3558,6 +3569,382 @@ await test("GET /api/bluetooth requires a Web Session", async () => {
       assert.equal(r.statusCode, 200);
       assert.deepEqual(JSON.parse(r.body), { available: true, devices: [] });
     } finally {
+      if (prev === undefined) delete process.env.DBUS_SYSTEM_BUS_ADDRESS;
+      else process.env.DBUS_SYSTEM_BUS_ADDRESS = prev;
+    }
+  });
+});
+
+type Objs = Record<string, Record<string, Record<string, dbus.Variant>>>;
+const authFail = (type: string) => new dbus.DBusError(type, "denied");
+
+class FakeAdapter extends dbus.interface.Interface {
+  calls: string[] = [];
+  Powered = false;
+  Discovering = false;
+  constructor(private objects: Objs, private path: string) { super("org.bluez.Adapter1"); }
+  StartDiscovery() { this.calls.push("StartDiscovery"); this.Discovering = true; }
+  StopDiscovery() { this.calls.push("StopDiscovery"); this.Discovering = false; }
+  RemoveDevice(device: string) { this.calls.push(`RemoveDevice ${device}`); delete this.objects[device]; }
+}
+FakeAdapter.configureMembers({
+  properties: {
+    Powered: { signature: "b", access: dbus.interface.ACCESS_READWRITE },
+    Discovering: { signature: "b", access: dbus.interface.ACCESS_READ },
+  },
+  methods: {
+    StartDiscovery: { inSignature: "", outSignature: "" },
+    StopDiscovery: { inSignature: "", outSignature: "" },
+    RemoveDevice: { inSignature: "o", outSignature: "" },
+  },
+});
+
+class FakeDevice extends dbus.interface.Interface {
+  calls: string[] = [];
+  Trusted = false;
+  pairError: string | null = null;
+  connectError: string | null = null;
+  pairDelayMs = 0;
+  private abortPair: (() => void) | null = null;
+  constructor(private objects: Objs, private path: string) { super("org.bluez.Device1"); }
+  CancelPairing() {
+    this.calls.push("CancelPairing");
+    this.abortPair?.();
+  }
+  private props() { return this.objects[this.path]["org.bluez.Device1"]; }
+  async Pair() {
+    this.calls.push("Pair");
+    if (this.pairDelayMs) {
+      await new Promise<void>((resolve, reject) => {
+        const t = setTimeout(resolve, this.pairDelayMs);
+        this.abortPair = () => { clearTimeout(t); reject(authFail("org.bluez.Error.AuthenticationCanceled")); };
+      });
+      this.abortPair = null;
+    }
+    if (this.pairError) throw authFail(this.pairError);
+    this.props().Paired = V("b", true);
+  }
+  Connect() {
+    this.calls.push(`Connect trusted=${this.Trusted}`);
+    if (this.connectError) throw authFail(this.connectError);
+    this.props().Connected = V("b", true);
+  }
+  Disconnect() { this.calls.push("Disconnect"); this.props().Connected = V("b", false); }
+}
+FakeDevice.configureMembers({
+  properties: { Trusted: { signature: "b", access: dbus.interface.ACCESS_READWRITE } },
+  methods: {
+    Pair: { inSignature: "", outSignature: "" },
+    CancelPairing: { inSignature: "", outSignature: "" },
+    Connect: { inSignature: "", outSignature: "" },
+    Disconnect: { inSignature: "", outSignature: "" },
+  },
+});
+
+const HCI0 = "/org/bluez/hci0";
+const devPath = (mac: string) => `${HCI0}/dev_${mac.replace(/:/g, "_")}`;
+function exportAdapter(owner: dbus.MessageBus, objs: Objs): FakeAdapter {
+  const a = new FakeAdapter(objs, HCI0);
+  owner.export(HCI0, a);
+  return a;
+}
+function exportDevice(owner: dbus.MessageBus, objs: Objs, mac: string): FakeDevice {
+  const d = new FakeDevice(objs, devPath(mac));
+  owner.export(devPath(mac), d);
+  return d;
+}
+const waitScanDone = async (c: ReturnType<typeof btConnect>) => {
+  for (let i = 0; i < 300 && (await getScan(c)).scanning; i++) await new Promise((r) => setTimeout(r, 10));
+};
+
+await test("bluetooth scan: powers the adapter on, discovers for the duration, lists named audio sinks plus paired ones", async () => {
+  const objs: Objs = Object.fromEntries([
+    ADAPTER(HCI0),
+    btDevice(HCI0, SPEAKER, { name: "JBL Flip 6", paired: false }),
+    btDevice(HCI0, "AA:AA:AA:AA:AA:01", { paired: false }),
+    btDevice(HCI0, "AA:AA:AA:AA:AA:02", { name: "AA-AA-AA-AA-AA-02", paired: false }),
+    btDevice(HCI0, "AA:AA:AA:AA:AA:03", { name: "Keyboard", paired: false, uuids: ["00001124-0000-1000-8000-00805f9b34fb"] }),
+    btDevice(HCI0, "F4:4E:FD:61:0B:92", { name: "Kitchen Speaker", connected: true }),
+  ]);
+  await withDbus(objs, async (addr, owner) => {
+    const adapter = exportAdapter(owner, objs);
+    const c = btConnect(addr);
+    const r = await startScan(c, 150);
+    assert.equal(r.started, true);
+    assert.equal(adapter.Powered, true, "adapter powered on");
+    assert.equal(adapter.Discovering, true);
+    const during = await getScan(c);
+    assert.equal(during.scanning, true);
+    assert.equal(during.endsAt, r.endsAt);
+    assert.deepEqual(during.devices, [
+      { address: "F4:4E:FD:61:0B:92", name: "Kitchen Speaker", paired: true, connected: true },
+      { address: SPEAKER, name: "JBL Flip 6", paired: false, connected: false },
+    ].sort((a, b) => a.name.localeCompare(b.name)));
+    assert.deepEqual(await startScan(c, 150), { started: false, scanning: true, endsAt: r.endsAt }, "second scan joins the first");
+    await waitScanDone(c);
+    assert.equal(adapter.Discovering, false);
+    assert.deepEqual(adapter.calls, ["StartDiscovery", "StopDiscovery"]);
+    assert.deepEqual(await getScan(c).then((s) => [s.scanning, s.endsAt]), [false, null]);
+  });
+});
+
+await test("bluetooth scan: a failed start stops discovery, frees the scan and reports an error", async () => {
+  await withDbus(null, async (addr) => {
+    await assert.rejects(startScan(btConnect(addr), 100), (e: BluetoothError) => e.kind === "failed");
+    assert.equal((await getScan(btConnect(addr))).scanning, false);
+  });
+});
+
+await test("bluetooth pairing: Pair, Trusted, then Connect, with the sink path taken by the device", async () => {
+  const objs: Objs = Object.fromEntries([ADAPTER(HCI0), btDevice(HCI0, SPEAKER, { name: "JBL Flip 6", paired: false })]);
+  await withDbus(objs, async (addr, owner) => {
+    exportAdapter(owner, objs);
+    const dev = exportDevice(owner, objs, SPEAKER);
+    await pairBluetooth(SPEAKER.toLowerCase(), btConnect(addr));
+    assert.deepEqual(dev.calls, ["Pair", "Connect trusted=true"]);
+    assert.equal(dev.Trusted, true);
+    const dev1 = objs[devPath(SPEAKER)]["org.bluez.Device1"];
+    assert.equal(dev1.Paired.value, true);
+    assert.equal(dev1.Connected.value, true);
+  });
+});
+
+await test("bluetooth pairing: the paired speaker's bluez_output sink is flagged Bluetooth and selectable in both modes", async () => {
+  const objs: Objs = Object.fromEntries([ADAPTER(HCI0), btDevice(HCI0, SPEAKER, { name: "JBL Flip 6", paired: false })]);
+  await withDbus(objs, async (addr, owner) => {
+    exportAdapter(owner, objs);
+    const dev = exportDevice(owner, objs, SPEAKER);
+    await pairBluetooth(SPEAKER.toLowerCase(), btConnect(addr));
+    assert.deepEqual(dev.calls, ["Pair", "Connect trusted=true"]);
+    assert.equal(dev.Trusted, true);
+  });
+  const node = `bluez_output.${SPEAKER.replace(/:/g, "_")}.1`;
+  const dump = JSON.stringify([
+    { info: { props: { "media.class": "Audio/Sink", "node.name": node, "node.description": "JBL Flip 6" } } },
+  ]);
+  const sink = { name: node, description: "JBL Flip 6", bluetooth: true };
+  assert.deepEqual(parseSinks(dump), [sink], "parseSinks flags the bluez_output node Bluetooth by name alone");
+  if (!outputRowsMod) return;
+  const { buildOutputRows } = outputRowsMod as { buildOutputRows: (s: unknown[], o: string[], k: string) => unknown };
+  assert.deepEqual(buildOutputRows(parseSinks(dump, ["Spotify"]), [node], SNAPCAST_KEY), [sink], "Docker: Audio Outputs row is the live, selected sink (not gone)");
+  assert.deepEqual(parseSinks(dump).map((s) => s.name), [node], "standalone: dropdown options are these sink names verbatim (SettingsSoloist maps sinks to {value: name})");
+});
+
+await test("bluetooth pairing: a second concurrent Bluetooth Pairing is refused, and the lock is released afterwards", async () => {
+  const objs: Objs = Object.fromEntries([ADAPTER(HCI0), btDevice(HCI0, SPEAKER, { name: "JBL Flip 6", paired: false })]);
+  await withDbus(objs, async (addr, owner) => {
+    exportAdapter(owner, objs);
+    const dev = exportDevice(owner, objs, SPEAKER);
+    dev.pairDelayMs = 200;
+    const first = pairBluetooth(SPEAKER, btConnect(addr));
+    await assert.rejects(pairBluetooth(SPEAKER, btConnect(addr)), (e: BluetoothError) => e.kind === "busy" && /already in progress/.test(e.message));
+    await first;
+    dev.pairDelayMs = 0;
+    objs[devPath(SPEAKER)]["org.bluez.Device1"].Paired = V("b", false);
+    await pairBluetooth(SPEAKER, btConnect(addr));
+  });
+});
+
+await test("bluetooth pairing: cancelling a pending Pair calls CancelPairing, fails as cancelled, removes the device and frees the lock", async () => {
+  const objs: Objs = Object.fromEntries([ADAPTER(HCI0), btDevice(HCI0, SPEAKER, { name: "JBL Flip 6", paired: false })]);
+  await withDbus(objs, async (addr, owner) => {
+    const adapter = exportAdapter(owner, objs);
+    const dev = exportDevice(owner, objs, SPEAKER);
+    dev.pairDelayMs = 5000;
+    const first = pairBluetooth(SPEAKER, btConnect(addr));
+    const outcome = assert.rejects(first, (e: BluetoothError) => e.kind === "cancelled" && e.message === "Bluetooth Pairing was cancelled");
+    for (let i = 0; i < 300 && !dev.calls.includes("Pair"); i++) await new Promise((r) => setTimeout(r, 10));
+    await cancelPairing(btConnect(addr));
+    await outcome;
+    assert.ok(dev.calls.includes("CancelPairing"));
+    assert.ok(adapter.calls.includes(`RemoveDevice ${devPath(SPEAKER)}`));
+    await cancelPairing(btConnect(addr));
+    dev.pairDelayMs = 0;
+    Object.assign(objs, Object.fromEntries([btDevice(HCI0, SPEAKER, { name: "JBL Flip 6", paired: false })]));
+    await pairBluetooth(SPEAKER, btConnect(addr));
+  });
+});
+
+await test("bluetooth pairing: a Connect failure after a successful Pair keeps the pairing", async () => {
+  const objs: Objs = Object.fromEntries([ADAPTER(HCI0), btDevice(HCI0, SPEAKER, { name: "Old Speaker", paired: false })]);
+  await withDbus(objs, async (addr, owner) => {
+    const adapter = exportAdapter(owner, objs);
+    const dev = exportDevice(owner, objs, SPEAKER);
+    dev.connectError = "org.bluez.Error.Failed";
+    await assert.rejects(pairBluetooth(SPEAKER, btConnect(addr)));
+    assert.ok(!adapter.calls.some((c) => c.startsWith("RemoveDevice")));
+    assert.equal(dev.Trusted, true);
+  });
+});
+
+await test("bluetooth pairing: a device needing a PIN fails clearly and is not left half-paired", async () => {
+  for (const type of ["org.bluez.Error.AuthenticationFailed", "org.bluez.Error.AuthenticationRejected", "org.bluez.Error.AuthenticationCanceled"]) {
+    const objs: Objs = Object.fromEntries([ADAPTER(HCI0), btDevice(HCI0, SPEAKER, { name: "Old Speaker", paired: false })]);
+    await withDbus(objs, async (addr, owner) => {
+      const adapter = exportAdapter(owner, objs);
+      const dev = exportDevice(owner, objs, SPEAKER);
+      dev.pairError = type;
+      await assert.rejects(pairBluetooth(SPEAKER, btConnect(addr)), (e: BluetoothError) =>
+        e.kind === "auth" && e.message === "This speaker needs a PIN or passkey, which Encore does not support yet");
+      assert.deepEqual(adapter.calls, ["StopDiscovery", `RemoveDevice ${devPath(SPEAKER)}`], type);
+      assert.equal(dev.Trusted, false);
+    });
+  }
+});
+
+await test("bluetooth pairing: other failures are reported, and an already-paired device is kept", async () => {
+  const objs: Objs = Object.fromEntries([ADAPTER(HCI0), btDevice(HCI0, SPEAKER, { name: "JBL Flip 6", paired: true })]);
+  await withDbus(objs, async (addr, owner) => {
+    const adapter = exportAdapter(owner, objs);
+    const dev = exportDevice(owner, objs, SPEAKER);
+    dev.connectError = "org.bluez.Error.Failed";
+    await assert.rejects(pairBluetooth(SPEAKER, btConnect(addr)), (e: BluetoothError) => e.kind === "failed" && /Could not connect/.test(e.message));
+    assert.deepEqual(dev.calls, ["Connect trusted=true"], "no Pair for an already-paired device");
+    assert.deepEqual(adapter.calls, [], "already-paired device is not removed");
+  });
+});
+
+await test("bluetooth: connect, disconnect and forget act on the device; forget calls Adapter1.RemoveDevice", async () => {
+  const objs: Objs = Object.fromEntries([ADAPTER(HCI0), btDevice(HCI0, SPEAKER, { name: "JBL Flip 6" })]);
+  await withDbus(objs, async (addr, owner) => {
+    const adapter = exportAdapter(owner, objs);
+    const dev = exportDevice(owner, objs, SPEAKER);
+    const c = btConnect(addr);
+    await connectBluetooth(SPEAKER, c);
+    assert.equal((await listBluetooth(c)).devices[0].connected, true);
+    await disconnectBluetooth(SPEAKER, c);
+    assert.equal((await listBluetooth(c)).devices[0].connected, false);
+    assert.deepEqual(dev.calls, ["Connect trusted=false", "Disconnect"]);
+    await forgetBluetooth(SPEAKER, c);
+    assert.deepEqual(adapter.calls, [`RemoveDevice ${devPath(SPEAKER)}`]);
+    assert.deepEqual((await listBluetooth(c)).devices, []);
+    await assert.rejects(forgetBluetooth(SPEAKER, c), (e: BluetoothError) => e.kind === "not-found");
+  });
+});
+
+await test("bluetooth: a malformed address is rejected before touching BlueZ", async () => {
+  for (const bad of ["", "nope", 5, undefined, "4C:87:5D:12:A0"]) {
+    for (const fn of [pairBluetooth, connectBluetooth, disconnectBluetooth, forgetBluetooth]) {
+      await assert.rejects(fn(bad, btConnect("unix:path=/nonexistent/encore-test-bus")), (e: BluetoothError) => e.kind === "bad-address");
+    }
+  }
+});
+
+await test("/api/bluetooth scan and action routes require a Web Session and map outcomes to status codes", async () => {
+  const cfg = defaultConfig();
+  cfg.web.username = "admin";
+  cfg.web.password = "pw";
+  cfg.web.sessionSecret = "sess";
+  const call = (method: string, url: string, headers: Record<string, string>, body = "") => {
+    const req = setupReq(method, url, body);
+    (req as unknown as { headers: Record<string, string> }).headers = headers;
+    const r = fakeRes();
+    handleWebRequest(req, r as unknown as ServerResponse, cfg, "unused");
+    return r;
+  };
+  const routes: [string, string][] = [
+    ["GET", "/api/bluetooth"],
+    ["GET", "/api/bluetooth/scan"],
+    ["POST", "/api/bluetooth/scan"],
+    ["POST", "/api/bluetooth/pair"],
+    ["POST", "/api/bluetooth/connect"],
+    ["POST", "/api/bluetooth/disconnect"],
+    ["POST", "/api/bluetooth/forget"],
+    ["POST", "/api/bluetooth/cancel-pairing"],
+  ];
+  const unauthed: Record<string, string>[] = [
+    {},
+    { authorization: `Bearer ${cfg.proxy.token}` },
+    { "x-encore-token": cfg.proxy.token },
+  ];
+  for (const [method, url] of routes) {
+    for (const headers of unauthed) {
+      const r = call(method, url, headers, JSON.stringify({ address: SPEAKER }));
+      await r.done;
+      assert.equal(r.statusCode, 401, `${method} ${url}`);
+    }
+  }
+  const session = { cookie: `${SESSION_COOKIE}=${signSession("admin", "sess", cfg.web.password)}` };
+  const objs: Objs = Object.fromEntries([
+    ADAPTER(HCI0),
+    btDevice(HCI0, SPEAKER, { name: "JBL Flip 6", paired: false }),
+    btDevice(HCI0, "F4:4E:FD:61:0B:92", { name: "Kitchen Speaker" }),
+  ]);
+  await withDbus(objs, async (addr, owner) => {
+    const adapter = exportAdapter(owner, objs);
+    const dev = exportDevice(owner, objs, SPEAKER);
+    exportDevice(owner, objs, "F4:4E:FD:61:0B:92");
+    const prev = process.env.DBUS_SYSTEM_BUS_ADDRESS;
+    process.env.DBUS_SYSTEM_BUS_ADDRESS = addr;
+    const post = async (url: string, address: unknown) => {
+      const r = call("POST", url, session, JSON.stringify({ address }));
+      await r.done;
+      return [r.statusCode, JSON.parse(r.body)] as const;
+    };
+    try {
+      assert.deepEqual(await post("/api/bluetooth/pair", SPEAKER), [200, { ok: true }]);
+      assert.deepEqual(dev.calls, ["Pair", "Connect trusted=true"]);
+      assert.deepEqual(await post("/api/bluetooth/disconnect", SPEAKER), [200, { ok: true }]);
+      assert.deepEqual(await post("/api/bluetooth/connect", SPEAKER), [200, { ok: true }]);
+      assert.equal((await post("/api/bluetooth/connect", "bogus"))[0], 400);
+      assert.equal((await post("/api/bluetooth/connect", "AA:BB:CC:DD:EE:FF"))[0], 404);
+      dev.pairError = "org.bluez.Error.AuthenticationFailed";
+      objs[devPath(SPEAKER)]["org.bluez.Device1"].Paired = V("b", false);
+      const [pinStatus, pinBody] = await post("/api/bluetooth/pair", SPEAKER);
+      assert.equal(pinStatus, 422);
+      assert.equal(pinBody.ok, false);
+      assert.match(pinBody.error, /PIN or passkey/);
+      assert.deepEqual(await post("/api/bluetooth/cancel-pairing", undefined), [200, { ok: true }]);
+      dev.pairError = null;
+      dev.pairDelayMs = 5000;
+      Object.assign(objs, Object.fromEntries([btDevice(HCI0, SPEAKER, { name: "JBL Flip 6", paired: false })]));
+      dev.calls.length = 0;
+      const pending = post("/api/bluetooth/pair", SPEAKER);
+      for (let i = 0; i < 300 && !dev.calls.includes("Pair"); i++) await new Promise((r) => setTimeout(r, 10));
+      assert.deepEqual(await post("/api/bluetooth/cancel-pairing", undefined), [200, { ok: true }]);
+      const [cancelStatus, cancelBody] = await pending;
+      assert.equal(cancelStatus, 409);
+      assert.deepEqual(cancelBody, { ok: false, error: "Bluetooth Pairing was cancelled", cancelled: true });
+      dev.pairDelayMs = 0;
+      assert.deepEqual(await post("/api/bluetooth/forget", "F4:4E:FD:61:0B:92"), [200, { ok: true }]);
+      assert.deepEqual(adapter.calls.slice(-1), [`RemoveDevice ${devPath("F4:4E:FD:61:0B:92")}`]);
+    } finally {
+      if (prev === undefined) delete process.env.DBUS_SYSTEM_BUS_ADDRESS;
+      else process.env.DBUS_SYSTEM_BUS_ADDRESS = prev;
+    }
+  });
+  const scanObjs: Objs = Object.fromEntries([
+    ADAPTER(HCI0),
+    btDevice(HCI0, SPEAKER, { name: "JBL Flip 6", paired: false }),
+    btDevice(HCI0, "F4:4E:FD:61:0B:92", { name: "Kitchen Speaker" }),
+  ]);
+  await withDbus(scanObjs, async (addr, owner) => {
+    const adapter = exportAdapter(owner, scanObjs);
+    const prev = process.env.DBUS_SYSTEM_BUS_ADDRESS;
+    process.env.DBUS_SYSTEM_BUS_ADDRESS = addr;
+    scanTiming.durationMs = 200;
+    try {
+      const start = call("POST", "/api/bluetooth/scan", session);
+      await start.done;
+      assert.equal(start.statusCode, 202);
+      const { scanning, endsAt } = JSON.parse(start.body);
+      assert.equal(scanning, true);
+      assert.ok(endsAt > Date.now());
+      const again = call("POST", "/api/bluetooth/scan", session);
+      await again.done;
+      assert.equal(again.statusCode, 200);
+      assert.deepEqual(JSON.parse(again.body), { scanning, endsAt });
+      const status = call("GET", "/api/bluetooth/scan", session);
+      await status.done;
+      assert.equal(status.statusCode, 200);
+      const body = JSON.parse(status.body);
+      assert.equal(body.scanning, true);
+      assert.deepEqual(body.devices.map((d: { name: string }) => d.name), ["JBL Flip 6", "Kitchen Speaker"]);
+      assert.equal(adapter.Powered, true);
+      await waitScanDone(btConnect(addr));
+      assert.equal(adapter.Discovering, false);
+    } finally {
+      scanTiming.durationMs = 20_000;
       if (prev === undefined) delete process.env.DBUS_SYSTEM_BUS_ADDRESS;
       else process.env.DBUS_SYSTEM_BUS_ADDRESS = prev;
     }

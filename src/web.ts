@@ -8,7 +8,18 @@ import type { ExternalSnapcastStatus } from "./wire-contract.js";
 import type { SoloistControl } from "./supervisor.js";
 import { getSinkCache, refreshSinkCache, reconcileOutputs, listStandaloneSinks, listPipewireSinks, type PwSink } from "./pipewire.js";
 import { isDockerMode } from "./runtime.js";
-import { listBluetooth } from "./bluetooth.js";
+import {
+  BluetoothError,
+  type BluetoothErrorKind,
+  connectBluetooth,
+  disconnectBluetooth,
+  forgetBluetooth,
+  getScan,
+  listBluetooth,
+  pairBluetooth,
+  cancelPairing,
+  startScan,
+} from "./bluetooth.js";
 import { bluetoothView, selectedBluetoothMacs } from "./bluetooth-reconnect.js";
 import { restartSnapserver, snapcastNeedsRestart } from "./snapserver.js";
 import { safeStrEqual } from "./util.js";
@@ -122,6 +133,48 @@ function failClosed(res: ServerResponse): void {
   res.writeHead(503, { "content-type": "text/plain; charset=utf-8" }).end(
     "Web UI not configured: complete first-run setup at /setup.\n",
   );
+}
+
+const BLUETOOTH_ACTIONS: Record<string, (address: unknown) => Promise<void>> = {
+  "/api/bluetooth/pair": pairBluetooth,
+  "/api/bluetooth/connect": connectBluetooth,
+  "/api/bluetooth/disconnect": disconnectBluetooth,
+  "/api/bluetooth/forget": forgetBluetooth,
+};
+
+const BLUETOOTH_STATUS: Record<BluetoothErrorKind, number> = {
+  busy: 409,
+  auth: 422,
+  "bad-address": 400,
+  "not-found": 404,
+  cancelled: 409,
+  failed: 502,
+};
+
+function sendBluetoothFailure(res: ServerResponse, err: unknown): void {
+  const e = err instanceof BluetoothError ? err : new BluetoothError("failed", (err as Error).message);
+  json(res, BLUETOOTH_STATUS[e.kind], {
+    ok: false,
+    error: e.message,
+    ...(e.kind === "cancelled" ? { cancelled: true } : {}),
+  });
+}
+
+async function handleBluetoothAction(
+  req: IncomingMessage,
+  res: ServerResponse,
+  action: (address: unknown) => Promise<void>,
+): Promise<void> {
+  let address: unknown;
+  try {
+    address = (JSON.parse(await readBody(req)) as { address?: unknown } | null)?.address;
+  } catch {}
+  try {
+    await action(address);
+    json(res, 200, { ok: true });
+  } catch (err) {
+    sendBluetoothFailure(res, err);
+  }
 }
 
 function readBody(req: IncomingMessage): Promise<string> {
@@ -444,6 +497,32 @@ export function handleWebRequest(
 
   if (path === "/api/bluetooth" && method === "GET") {
     if (apiAuthed(req, res, cfg)) void handleBluetooth(res, cfg);
+    return true;
+  }
+
+  if (path === "/api/bluetooth/scan" && method === "GET") {
+    if (apiAuthed(req, res, cfg)) void getScan().then((state) => json(res, 200, state));
+    return true;
+  }
+
+  if (path === "/api/bluetooth/scan" && method === "POST") {
+    if (apiAuthed(req, res, cfg)) {
+      startScan().then(
+        ({ started, scanning, endsAt }) => json(res, started ? 202 : 200, { scanning, endsAt }),
+        (err) => sendBluetoothFailure(res, err),
+      );
+    }
+    return true;
+  }
+
+  if (path === "/api/bluetooth/cancel-pairing" && method === "POST") {
+    if (apiAuthed(req, res, cfg)) void cancelPairing().then(() => json(res, 200, { ok: true }));
+    return true;
+  }
+
+  const bluetoothAction = method === "POST" ? BLUETOOTH_ACTIONS[path] : undefined;
+  if (bluetoothAction) {
+    if (apiAuthed(req, res, cfg)) void handleBluetoothAction(req, res, bluetoothAction);
     return true;
   }
 
