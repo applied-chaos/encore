@@ -17,6 +17,7 @@ import {
   getScan,
   listBluetooth,
   pairBluetooth,
+  cancelPairing,
   startScan,
 } from "./bluetooth.js";
 import { bluetoothView, selectedBluetoothMacs } from "./bluetooth-reconnect.js";
@@ -146,12 +147,17 @@ const BLUETOOTH_STATUS: Record<BluetoothErrorKind, number> = {
   auth: 422,
   "bad-address": 400,
   "not-found": 404,
+  cancelled: 409,
   failed: 502,
 };
 
 function sendBluetoothFailure(res: ServerResponse, err: unknown): void {
   const e = err instanceof BluetoothError ? err : new BluetoothError("failed", (err as Error).message);
-  json(res, BLUETOOTH_STATUS[e.kind], { ok: false, error: e.message });
+  json(res, BLUETOOTH_STATUS[e.kind], {
+    ok: false,
+    error: e.message,
+    ...(e.kind === "cancelled" ? { cancelled: true } : {}),
+  });
 }
 
 async function handleBluetoothAction(
@@ -506,6 +512,11 @@ export function handleWebRequest(
         (err) => sendBluetoothFailure(res, err),
       );
     }
+    return true;
+  }
+
+  if (path === "/api/bluetooth/cancel-pairing" && method === "POST") {
+    if (apiAuthed(req, res, cfg)) void cancelPairing().then(() => json(res, 200, { ok: true }));
     return true;
   }
 

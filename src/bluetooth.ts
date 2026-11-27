@@ -59,7 +59,7 @@ export const scanTiming = { durationMs: 20_000 };
 export interface ScanDevice extends BluetoothDevice { paired: boolean }
 export interface ScanState { scanning: boolean; endsAt: number | null; devices: ScanDevice[] }
 
-export type BluetoothErrorKind = "busy" | "auth" | "bad-address" | "not-found" | "failed";
+export type BluetoothErrorKind = "busy" | "auth" | "bad-address" | "not-found" | "cancelled" | "failed";
 export class BluetoothError extends Error {
   constructor(readonly kind: BluetoothErrorKind, message: string) {
     super(message);
@@ -283,12 +283,26 @@ async function onDevice<T>(
   }
 }
 
-let pairing = false;
+const CANCELLED = "Bluetooth Pairing was cancelled";
+let pairing: { address: string; cancelled: boolean } | null = null;
+
+export async function cancelPairing(connect: BusConnect = systemBus): Promise<void> {
+  const current = pairing;
+  if (!current) return;
+  current.cancelled = true;
+  try {
+    await onDevice(current.address, connect, async (session, _adapter, device) => {
+      const dev = await getIface(session.bus, device.path, "org.bluez.Device1");
+      await dev.CancelPairing();
+    });
+  } catch {}
+}
 
 export async function pairBluetooth(address: unknown, connect: BusConnect = systemBus): Promise<void> {
-  validAddress(address);
+  const mac = validAddress(address);
   if (pairing) throw new BluetoothError("busy", "Another Bluetooth Pairing is already in progress");
-  pairing = true;
+  const state = { address: mac, cancelled: false };
+  pairing = state;
   try {
     await onDevice(address, connect, async (session, adapter, device) => {
       const wasPaired = device.props.Paired?.value === true;
@@ -296,6 +310,7 @@ export async function pairBluetooth(address: unknown, connect: BusConnect = syst
       const dev = await getIface(session.bus, device.path, "org.bluez.Device1");
       try {
         if (!wasPaired) {
+          if (state.cancelled) throw new BluetoothError("cancelled", CANCELLED);
           try { await (await getIface(session.bus, adapter, "org.bluez.Adapter1")).StopDiscovery(); } catch {}
           await withTimeout(dev.Pair().catch((err: { type?: string }) => {
             if (err.type !== "org.bluez.Error.AlreadyExists") throw err;
@@ -309,11 +324,12 @@ export async function pairBluetooth(address: unknown, connect: BusConnect = syst
           try { await dev.CancelPairing(); } catch {}
           try { await (await getIface(session.bus, adapter, "org.bluez.Adapter1")).RemoveDevice(device.path); } catch {}
         }
+        if (state.cancelled && !paired) throw new BluetoothError("cancelled", CANCELLED);
         throw failure(err, "Bluetooth Pairing failed");
       }
     });
   } finally {
-    pairing = false;
+    pairing = null;
   }
 }
 

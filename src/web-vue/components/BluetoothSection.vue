@@ -37,7 +37,7 @@ async function refresh() {
   }
 }
 
-async function post(path: string, body?: object): Promise<{ ok: boolean; error?: string }> {
+async function post(path: string, body?: object): Promise<{ ok: boolean; error?: string; cancelled?: boolean }> {
   try {
     const res = await fetch(path, {
       method: "POST", credentials: "same-origin",
@@ -46,7 +46,7 @@ async function post(path: string, body?: object): Promise<{ ok: boolean; error?:
     });
     const data = await res.json().catch(() => null);
     if (res.ok) return { ok: true, ...data };
-    return { ok: false, error: data?.error ?? `Request failed (${res.status})` };
+    return { ok: false, error: data?.error ?? `Request failed (${res.status})`, cancelled: data?.cancelled === true };
   } catch {
     return { ok: false, error: "Couldn't reach Encore." };
   }
@@ -105,11 +105,15 @@ async function run(action: Action, d: BtDevice) {
   const res = await post(`/api/bluetooth/${action}`, { address: d.address });
   pairing.value = null;
   busyAddress.value = null;
-  if (!res.ok) {
+  if (!res.ok && !res.cancelled) {
     const title = action === "pair" ? `Bluetooth Pairing with ${d.name} failed.` : `Couldn't ${action} ${d.name}.`;
     failure.value = { title, message: res.error ?? "", retry: action === "pair" ? d : undefined };
   }
   await Promise.all([refresh(), action === "pair" ? poll() : undefined]);
+}
+
+function cancelPair() {
+  void post("/api/bluetooth/cancel-pairing", {});
 }
 
 function askForget(d: BtDevice) {
@@ -201,6 +205,7 @@ const isOutput = (d: BtDevice) => props.placement === "standalone" && statusOf(d
               </div>
               <div class="acts">
                 <span v-if="pairing?.address === d.address" class="busy"><span class="spin"></span>Bluetooth Pairing…</span>
+                <button v-if="pairing?.address === d.address" type="button" class="btn" @click="cancelPair">Cancel</button>
                 <button v-else type="button" class="btn" :disabled="busy || busyAddress !== null" @click="run('pair', d)">Pair speaker</button>
               </div>
             </div>

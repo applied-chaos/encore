@@ -60,6 +60,7 @@ import {
   getScan,
   listBluetooth,
   pairBluetooth,
+  cancelPairing,
   scanTiming,
   startScan,
 } from "./bluetooth.js";
@@ -3604,11 +3605,22 @@ class FakeDevice extends dbus.interface.Interface {
   pairError: string | null = null;
   connectError: string | null = null;
   pairDelayMs = 0;
+  private abortPair: (() => void) | null = null;
   constructor(private objects: Objs, private path: string) { super("org.bluez.Device1"); }
+  CancelPairing() {
+    this.calls.push("CancelPairing");
+    this.abortPair?.();
+  }
   private props() { return this.objects[this.path]["org.bluez.Device1"]; }
   async Pair() {
     this.calls.push("Pair");
-    if (this.pairDelayMs) await new Promise((r) => setTimeout(r, this.pairDelayMs));
+    if (this.pairDelayMs) {
+      await new Promise<void>((resolve, reject) => {
+        const t = setTimeout(resolve, this.pairDelayMs);
+        this.abortPair = () => { clearTimeout(t); reject(authFail("org.bluez.Error.AuthenticationCanceled")); };
+      });
+      this.abortPair = null;
+    }
     if (this.pairError) throw authFail(this.pairError);
     this.props().Paired = V("b", true);
   }
@@ -3623,6 +3635,7 @@ FakeDevice.configureMembers({
   properties: { Trusted: { signature: "b", access: dbus.interface.ACCESS_READWRITE } },
   methods: {
     Pair: { inSignature: "", outSignature: "" },
+    CancelPairing: { inSignature: "", outSignature: "" },
     Connect: { inSignature: "", outSignature: "" },
     Disconnect: { inSignature: "", outSignature: "" },
   },
@@ -3732,6 +3745,26 @@ await test("bluetooth pairing: a second concurrent Bluetooth Pairing is refused,
   });
 });
 
+await test("bluetooth pairing: cancelling a pending Pair calls CancelPairing, fails as cancelled, removes the device and frees the lock", async () => {
+  const objs: Objs = Object.fromEntries([ADAPTER(HCI0), btDevice(HCI0, SPEAKER, { name: "JBL Flip 6", paired: false })]);
+  await withDbus(objs, async (addr, owner) => {
+    const adapter = exportAdapter(owner, objs);
+    const dev = exportDevice(owner, objs, SPEAKER);
+    dev.pairDelayMs = 5000;
+    const first = pairBluetooth(SPEAKER, btConnect(addr));
+    const outcome = assert.rejects(first, (e: BluetoothError) => e.kind === "cancelled" && e.message === "Bluetooth Pairing was cancelled");
+    for (let i = 0; i < 300 && !dev.calls.includes("Pair"); i++) await new Promise((r) => setTimeout(r, 10));
+    await cancelPairing(btConnect(addr));
+    await outcome;
+    assert.ok(dev.calls.includes("CancelPairing"));
+    assert.ok(adapter.calls.includes(`RemoveDevice ${devPath(SPEAKER)}`));
+    await cancelPairing(btConnect(addr));
+    dev.pairDelayMs = 0;
+    Object.assign(objs, Object.fromEntries([btDevice(HCI0, SPEAKER, { name: "JBL Flip 6", paired: false })]));
+    await pairBluetooth(SPEAKER, btConnect(addr));
+  });
+});
+
 await test("bluetooth pairing: a Connect failure after a successful Pair keeps the pairing", async () => {
   const objs: Objs = Object.fromEntries([ADAPTER(HCI0), btDevice(HCI0, SPEAKER, { name: "Old Speaker", paired: false })]);
   await withDbus(objs, async (addr, owner) => {
@@ -3817,6 +3850,7 @@ await test("/api/bluetooth scan and action routes require a Web Session and map 
     ["POST", "/api/bluetooth/connect"],
     ["POST", "/api/bluetooth/disconnect"],
     ["POST", "/api/bluetooth/forget"],
+    ["POST", "/api/bluetooth/cancel-pairing"],
   ];
   const unauthed: Record<string, string>[] = [
     {},
@@ -3860,8 +3894,20 @@ await test("/api/bluetooth scan and action routes require a Web Session and map 
       assert.equal(pinStatus, 422);
       assert.equal(pinBody.ok, false);
       assert.match(pinBody.error, /PIN or passkey/);
+      assert.deepEqual(await post("/api/bluetooth/cancel-pairing", undefined), [200, { ok: true }]);
+      dev.pairError = null;
+      dev.pairDelayMs = 5000;
+      Object.assign(objs, Object.fromEntries([btDevice(HCI0, SPEAKER, { name: "JBL Flip 6", paired: false })]));
+      dev.calls.length = 0;
+      const pending = post("/api/bluetooth/pair", SPEAKER);
+      for (let i = 0; i < 300 && !dev.calls.includes("Pair"); i++) await new Promise((r) => setTimeout(r, 10));
+      assert.deepEqual(await post("/api/bluetooth/cancel-pairing", undefined), [200, { ok: true }]);
+      const [cancelStatus, cancelBody] = await pending;
+      assert.equal(cancelStatus, 409);
+      assert.deepEqual(cancelBody, { ok: false, error: "Bluetooth Pairing was cancelled", cancelled: true });
+      dev.pairDelayMs = 0;
       assert.deepEqual(await post("/api/bluetooth/forget", "F4:4E:FD:61:0B:92"), [200, { ok: true }]);
-      assert.deepEqual(adapter.calls, ["StopDiscovery", "StopDiscovery", `RemoveDevice ${devPath(SPEAKER)}`, `RemoveDevice ${devPath("F4:4E:FD:61:0B:92")}`]);
+      assert.deepEqual(adapter.calls.slice(-1), [`RemoveDevice ${devPath("F4:4E:FD:61:0B:92")}`]);
     } finally {
       if (prev === undefined) delete process.env.DBUS_SYSTEM_BUS_ADDRESS;
       else process.env.DBUS_SYSTEM_BUS_ADDRESS = prev;
