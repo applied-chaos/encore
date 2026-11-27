@@ -2,8 +2,6 @@ export interface PwSink { name: string; description: string; bluetooth?: boolean
 
 const BLUEZ_MAC = /^bluez_output\.([0-9A-Fa-f]{2}(?:_[0-9A-Fa-f]{2}){5})/;
 
-// Reported sinks plus a row for each switched-on output PipeWire no longer reports, so it
-// can be switched off; a vanished bluez_output.* node becomes a disconnected Bluetooth row.
 export function buildOutputRows(sinks: PwSink[], outputs: string[], snapcastKey: string): PwSink[] {
   const seen = new Set(sinks.map((s) => s.name));
   const missing = outputs
