@@ -186,7 +186,7 @@ function setDelay(name: string, v: string) {
 
 .sub { padding: 12px 14px; border-top: 1px solid var(--line); }
 .stream { max-width: 360px; width: 100%; }
-.delay { max-width: 160px; }
+.delay { width: 160px; max-width: 100%; }
 
 .empty { font-size: 13px; color: var(--faint); padding: 20px 0; text-align: center; }
 </style>
