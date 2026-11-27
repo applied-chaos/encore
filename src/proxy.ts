@@ -8,6 +8,7 @@ import { WebSocketServer } from "ws";
 import type { Config } from "./config.js";
 import type { SoloistControl } from "./supervisor.js";
 import { sameOrigin, resolveAuth, type ClientAuth } from "./auth.js";
+import { attachPromptChannel } from "./bluetooth-agent.js";
 import { AppControl, APP_CONTROL_PATH, appControlAllowed } from "./appcontrol.js";
 import { attachWebhooks, WebhookHistory, type WebhookDelivery } from "./webhooks.js";
 import { SoloistRelay, type RelayStatus } from "./relay.js";
@@ -295,6 +296,7 @@ export function makeServer(cfg: Config, configPath: string, control?: SoloistCon
     void reconcileOutputs(cfg).catch((e) => log.error("external snapcast relink failed: %s", (e as Error).message)),
   );
   const appControl = new AppControl(cfg);
+  attachPromptChannel(appControl);
   const wss = new WebSocketServer({ noServer: true, maxPayload: 64 * 1024 });
 
   // Broadcast the (possibly changed) Overlay Config to open overlays so they restyle

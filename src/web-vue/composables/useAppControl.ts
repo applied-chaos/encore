@@ -1,7 +1,9 @@
 import { reactive, ref, type Ref } from "vue";
-import type { DebugStream, ProxyStatus, ClientMeta, WebhookDelivery } from "../../wire-contract";
+import type {
+  DebugStream, ProxyStatus, ClientMeta, WebhookDelivery, BluetoothPrompt, BluetoothPromptClosed, BluetoothAnswer,
+} from "../../wire-contract";
 
-export type { DebugStream, ProxyStatus, ClientMeta, WebhookDelivery };
+export type { DebugStream, ProxyStatus, ClientMeta, WebhookDelivery, BluetoothPrompt };
 
 export type Frame = Record<string, unknown>;
 
@@ -75,6 +77,7 @@ export function createAppControl(opts: AppControlOptions = {}) {
   // Starts stale: nothing is green until a fresh proxy_status arrives. Set true on every
   // disconnect and whenever the heartbeat ages out, so status never lingers green while blind.
   const stale = ref(true);
+  const bluetoothPrompt = ref<BluetoothPrompt | null>(null);
 
   const subs = new Set<Sub>();
   // Retained master buffers, kept current for the life of the singleton by every message the
@@ -128,6 +131,16 @@ export function createAppControl(opts: AppControlOptions = {}) {
       applyStatus(data as ProxyStatus);
       return;
     }
+    if (stream === "bluetooth_prompt") {
+      const d = data as BluetoothPrompt | BluetoothPromptClosed | null;
+      if (!d || typeof d !== "object" || typeof d.id !== "string") return;
+      if ("closed" in d) {
+        if (bluetoothPrompt.value?.id === d.id) bluetoothPrompt.value = null;
+      } else {
+        bluetoothPrompt.value = d;
+      }
+      return;
+    }
     if (stream === "frame") {
       if (data && typeof data === "object") frameArrivedAt.set(data, Date.now());
       pushRing(masterFrames, data as Frame, frameRing);
@@ -177,6 +190,7 @@ export function createAppControl(opts: AppControlOptions = {}) {
       ws = null;
       connected.value = false;
       stale.value = true;
+      bluetoothPrompt.value = null;
       scheduleReconnect();
     };
   }
@@ -247,7 +261,19 @@ export function createAppControl(opts: AppControlOptions = {}) {
     }
   }
 
+  function answerBluetoothPrompt(value: BluetoothAnswer["value"]): void {
+    const p = bluetoothPrompt.value;
+    if (!p) return;
+    bluetoothPrompt.value = null;
+    if (ws && ws.readyState === WS_OPEN) {
+      const answer: BluetoothAnswer = { type: "bluetooth_answer", id: p.id, value };
+      ws.send(JSON.stringify(answer));
+    }
+  }
+
   return {
+    bluetoothPrompt: bluetoothPrompt as Ref<BluetoothPrompt | null>,
+    answerBluetoothPrompt,
     status: status as Ref<ProxyStatus | null>,
     connected: connected as Ref<boolean>,
     stale: stale as Ref<boolean>,

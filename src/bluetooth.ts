@@ -1,4 +1,5 @@
 import dbus from "dbus-next";
+import { tryRegisterAgent } from "./bluetooth-agent.js";
 
 export interface BluetoothDevice { address: string; name: string; connected: boolean }
 export interface BluetoothStatus { available: boolean; devices: BluetoothDevice[] }
@@ -47,12 +48,9 @@ export function parseBluetooth(objects: Managed): BluetoothStatus {
 const ACTION_TIMEOUT_MS = 30_000;
 const MAC = /^([0-9A-F]{2}:){5}[0-9A-F]{2}$/i;
 const MAC_SHAPED_NAME = /^([0-9a-f]{2}[:-]){5}[0-9a-f]{2}$/i;
-const PIN_ERRORS = new Set([
-  "org.bluez.Error.AuthenticationFailed",
-  "org.bluez.Error.AuthenticationRejected",
-  "org.bluez.Error.AuthenticationCanceled",
-  "org.bluez.Error.AuthenticationTimeout",
-]);
+const REJECTED_ERRORS = new Set(["org.bluez.Error.AuthenticationFailed", "org.bluez.Error.AuthenticationRejected"]);
+const CANCEL_ERRORS = new Set(["org.bluez.Error.AuthenticationCanceled", "org.bluez.Error.AuthenticationTimeout"]);
+const PAIR_TIMEOUT_MS = 120_000;
 
 export const scanTiming = { durationMs: 20_000 };
 
@@ -156,17 +154,16 @@ export function parseScan(objects: Managed): ScanDevice[] {
 function failure(err: unknown, what: string): BluetoothError {
   if (err instanceof BluetoothError) return err;
   const type = (err as { type?: string }).type;
-  if (type && PIN_ERRORS.has(type)) {
-    return new BluetoothError("auth", "This speaker needs a PIN or passkey, which Encore does not support yet");
-  }
+  if (type && REJECTED_ERRORS.has(type)) return new BluetoothError("auth", "The speaker rejected the PIN or passkey");
+  if (type && CANCEL_ERRORS.has(type)) return new BluetoothError("cancelled", CANCELLED);
   const detail = (err as Error).message;
   return new BluetoothError("failed", detail ? `${what}: ${detail}` : what);
 }
 
-function withTimeout<T>(p: Promise<T>, what: string): Promise<T> {
+function withTimeout<T>(p: Promise<T>, what: string, ms = ACTION_TIMEOUT_MS): Promise<T> {
   let timer: NodeJS.Timeout | undefined;
   const late = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(new Error("timed out")), ACTION_TIMEOUT_MS);
+    timer = setTimeout(() => reject(new Error("timed out")), ms);
   });
   p.catch(() => {});
   return Promise.race([p, late]).finally(() => clearTimeout(timer)).catch((err) => {
@@ -298,7 +295,7 @@ export async function cancelPairing(connect: BusConnect = systemBus): Promise<vo
   } catch {}
 }
 
-export async function pairBluetooth(address: unknown, connect: BusConnect = systemBus): Promise<void> {
+export async function pairBluetooth(address: unknown, connect: BusConnect = systemBus, fingerprint: string | null = null): Promise<void> {
   const mac = validAddress(address);
   if (pairing) throw new BluetoothError("busy", "Another Bluetooth Pairing is already in progress");
   const state = { address: mac, cancelled: false };
@@ -308,13 +305,19 @@ export async function pairBluetooth(address: unknown, connect: BusConnect = syst
       const wasPaired = device.props.Paired?.value === true;
       let paired = wasPaired;
       const dev = await getIface(session.bus, device.path, "org.bluez.Device1");
+      const unregister = wasPaired
+        ? async () => {}
+        : await tryRegisterAgent(session.bus, {
+            fingerprint,
+            cancelPairing: () => { state.cancelled = true; void dev.CancelPairing().catch(() => {}); },
+          });
       try {
         if (!wasPaired) {
           if (state.cancelled) throw new BluetoothError("cancelled", CANCELLED);
           try { await (await getIface(session.bus, adapter, "org.bluez.Adapter1")).StopDiscovery(); } catch {}
           await withTimeout(dev.Pair().catch((err: { type?: string }) => {
             if (err.type !== "org.bluez.Error.AlreadyExists") throw err;
-          }), "Bluetooth Pairing failed");
+          }), "Bluetooth Pairing failed", PAIR_TIMEOUT_MS);
           paired = true;
         }
         await setProp(session.bus, device.path, "org.bluez.Device1", "Trusted", new dbus.Variant("b", true));
@@ -326,6 +329,8 @@ export async function pairBluetooth(address: unknown, connect: BusConnect = syst
         }
         if (state.cancelled && !paired) throw new BluetoothError("cancelled", CANCELLED);
         throw failure(err, "Bluetooth Pairing failed");
+      } finally {
+        await unregister();
       }
     });
   } finally {

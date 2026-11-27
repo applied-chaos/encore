@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import {
   PhArrowUpRight, PhBluetooth, PhBluetoothConnected, PhBluetoothSlash, PhInfo, PhSpeakerHifi, PhTrash, PhWarning, PhXCircle,
 } from "@phosphor-icons/vue";
+import { useAppControl } from "../composables/useAppControl";
 
 const TROUBLESHOOTING_URL = "https://github.com/applied-chaos/encore/blob/develop/docs/adr/0033-bluetooth-via-host-bluez-over-system-bus.md";
 
@@ -25,6 +26,52 @@ const failure = ref<{ title: string; message: string; retry?: BtDevice } | null>
 const forgetTarget = ref<BtDevice | null>(null);
 const forgetDlg = ref<HTMLDialogElement | null>(null);
 let timer: ReturnType<typeof setInterval> | undefined;
+
+const { bluetoothPrompt, answerBluetoothPrompt } = useAppControl();
+const promptDlg = ref<HTMLDialogElement | null>(null);
+const promptInput = ref<HTMLInputElement | null>(null);
+const promptText = ref("");
+const promptNow = ref(Date.now());
+let promptTimer: ReturnType<typeof setInterval> | undefined;
+
+function stopPromptTimer() {
+  if (promptTimer) clearInterval(promptTimer);
+  promptTimer = undefined;
+}
+
+watch(() => bluetoothPrompt.value?.id, async (id) => {
+  stopPromptTimer();
+  promptText.value = "";
+  if (!id) {
+    promptDlg.value?.close();
+    return;
+  }
+  promptNow.value = Date.now();
+  promptTimer = setInterval(() => { promptNow.value = Date.now(); }, 1000);
+  await nextTick();
+  if (!promptDlg.value?.open) promptDlg.value?.showModal();
+  promptInput.value?.focus();
+});
+
+const promptSeconds = computed(() => Math.max(0, Math.ceil(((bluetoothPrompt.value?.deadline ?? promptNow.value) - promptNow.value) / 1000)));
+const promptValid = computed(() => {
+  const k = bluetoothPrompt.value?.kind;
+  if (k === "passkey") return /^\d{6}$/.test(promptText.value);
+  return promptText.value.length > 0;
+});
+const passkeyShown = computed(() => (bluetoothPrompt.value?.passkey ?? "").replace(/^(\d{3})(\d{3})$/, "$1 $2"));
+
+function onPromptInput() {
+  if (bluetoothPrompt.value?.kind === "passkey") promptText.value = promptText.value.replace(/\D/g, "").slice(0, 6);
+}
+function submitPrompt() {
+  if (bluetoothPrompt.value?.kind === "confirm") answerBluetoothPrompt(true);
+  else if (promptValid.value) answerBluetoothPrompt(promptText.value);
+}
+function cancelPrompt(ev?: Event) {
+  ev?.preventDefault();
+  answerBluetoothPrompt(bluetoothPrompt.value?.kind === "confirm" ? false : null);
+}
 
 async function refresh() {
   try {
@@ -90,7 +137,7 @@ onMounted(async () => {
   await poll();
   if (scan.value?.scanning) timer = setInterval(poll, 1000);
 });
-onBeforeUnmount(stopTimer);
+onBeforeUnmount(() => { stopTimer(); stopPromptTimer(); });
 
 const scanned = ref(false);
 const scanning = computed(() => scan.value?.scanning === true);
@@ -211,7 +258,7 @@ const isOutput = (d: BtDevice) => props.placement === "standalone" && statusOf(d
             </div>
             <div v-if="pairing?.address === d.address" class="hint inrow">
               <PhInfo :size="16" weight="fill" />
-              <div>Put the speaker in Bluetooth pairing mode if it isn't already.</div>
+              <div>Put the speaker in Bluetooth pairing mode if it isn't already. Encore will ask here if it needs a PIN or a confirmation.</div>
             </div>
           </div>
         </div>
@@ -226,6 +273,30 @@ const isOutput = (d: BtDevice) => props.placement === "standalone" && statusOf(d
         <button type="button" class="btn" @click="forgetDlg?.close()">Cancel</button>
         <button type="button" class="btn pri-warn" @click="confirmForget">Forget</button>
       </div>
+    </dialog>
+
+    <dialog ref="promptDlg" class="confirm" aria-labelledby="bt-prompt-title" @cancel="cancelPrompt">
+      <template v-if="bluetoothPrompt">
+        <h2 id="bt-prompt-title" class="confirm-title">Bluetooth Pairing: {{ bluetoothPrompt.name }}</h2>
+        <p class="confirm-body">{{ bluetoothPrompt.kind === "pin"
+          ? "The speaker is asking for a PIN. It's usually in the speaker's manual."
+          : bluetoothPrompt.kind === "passkey"
+            ? "The speaker is asking for a 6-digit passkey. It's usually in the speaker's manual or on its display."
+            : "Does the speaker show this passkey?" }}</p>
+        <div v-if="bluetoothPrompt.kind === 'confirm'" class="passkey">{{ passkeyShown }}</div>
+        <form v-else @submit.prevent="submitPrompt">
+          <label class="flabel" for="bt-prompt-input">{{ bluetoothPrompt.kind === "pin" ? "PIN" : "Passkey" }}</label>
+          <input id="bt-prompt-input" ref="promptInput" v-model="promptText" class="field pinfield" autocomplete="off"
+            :maxlength="bluetoothPrompt.kind === 'pin' ? 16 : 6"
+            :inputmode="bluetoothPrompt.kind === 'passkey' ? 'numeric' : undefined"
+            :placeholder="bluetoothPrompt.kind === 'passkey' ? '000000' : undefined" @input="onPromptInput" />
+        </form>
+        <div class="confirm-actions">
+          <span class="stamp">Cancels in {{ promptSeconds }} s</span>
+          <button type="button" class="btn" @click="cancelPrompt()">{{ bluetoothPrompt.kind === "confirm" ? "No, cancel" : "Cancel" }}</button>
+          <button type="button" class="btn pri" :disabled="bluetoothPrompt.kind !== 'confirm' && !promptValid" @click="submitPrompt">{{ bluetoothPrompt.kind === "confirm" ? "Yes, it matches" : "Continue" }}</button>
+        </div>
+      </template>
     </dialog>
   </template>
 </template>
@@ -277,6 +348,10 @@ const isOutput = (d: BtDevice) => props.placement === "standalone" && statusOf(d
 .confirm-title { font-family: var(--disp); font-size: 16px; font-weight: 700; margin: 0 0 8px; letter-spacing: -.01em; }
 .confirm-body { font-size: 13px; color: var(--dim); line-height: 1.5; margin: 0 0 16px; }
 .confirm-actions { display: flex; justify-content: flex-end; align-items: center; gap: 8px; }
+.confirm-actions .stamp { margin-right: auto; }
+.passkey { font-family: var(--disp); font-size: 30px; font-weight: 700; letter-spacing: .06em; font-variant-numeric: tabular-nums; text-align: center;
+  background: var(--sub); border: 1px solid var(--line); border-radius: 12px; padding: 14px; margin: 0 0 16px; }
+.pinfield { width: 100%; margin-bottom: 16px; font-variant-numeric: tabular-nums; letter-spacing: .08em; box-sizing: border-box; }
 
 .pill { white-space: nowrap; }
 .pill::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
