@@ -44,7 +44,8 @@ export function buildEnv(cfg: Config): NodeJS.ProcessEnv {
   const device = cfg.soloist.pipewireDevice || getPipewireDeviceOverride();
   if (isDockerMode() || !device) return process.env;
   const existing = process.env.PIPEWIRE_PROPS?.trim();
-  const props = existing ? `${existing.replace(/\}\s*$/, "")} node.dont-fallback=true }` : "{ node.dont-fallback=true }";
+  const inner = existing?.replace(/^\{/, "").replace(/\}$/, "").trim();
+  const props = inner ? `{ ${inner} node.dont-fallback=true }` : "{ node.dont-fallback=true }";
   return { ...process.env, PIPEWIRE_PROPS: props };
 }
 

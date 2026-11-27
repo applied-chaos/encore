@@ -268,6 +268,8 @@ export function createAppControl(opts: AppControlOptions = {}) {
     if (ws && ws.readyState === WS_OPEN) {
       const answer: BluetoothAnswer = { type: "bluetooth_answer", id: p.id, value };
       ws.send(JSON.stringify(answer));
+    } else {
+      void fetch("/api/bluetooth/cancel-pairing", { method: "POST", credentials: "same-origin" }).catch(() => {});
     }
   }
 

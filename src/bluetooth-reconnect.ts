@@ -1,11 +1,20 @@
 import type { Config } from "./config.js";
 import type { PwSink } from "./pipewire.js";
-import { connectBluetoothDevice, listBluetooth, systemBus, type BluetoothDevice, type BusConnect } from "./bluetooth.js";
+import {
+  connectBluetooth,
+  isHeldDisconnected,
+  listBluetooth,
+  releaseDisconnectHold,
+  systemBus,
+  type BluetoothDevice,
+  type BusConnect,
+} from "./bluetooth.js";
 import { getPipewireDeviceOverride, isDockerMode } from "./runtime.js";
 
 export const RECONNECT_BASE_MS = 15_000;
 export const RECONNECT_MAX_MS = 300_000;
 const TICK_MS = 5_000;
+export const IDLE_CHECK_MS = 30_000;
 
 export type BluetoothState = "connected" | "disconnected" | "no-sink";
 export interface BluetoothDeviceView extends BluetoothDevice { selected: boolean; status: BluetoothState }
@@ -55,28 +64,42 @@ export function startBluetoothReconnector(cfg: Config, opts: ReconnectorOptions 
   const clearTimer = opts.clearTimer ?? ((t) => clearInterval(t as NodeJS.Timeout));
   const retry = new Map<string, { nextAt: number; delay: number }>();
   let inflight: Promise<void> | null = null;
+  let settled: { key: string; at: number } | null = null;
+  const heldSeenDown = new Set<string>();
 
   const run = async () => {
     try {
       const selected = selectedBluetoothMacs(cfg, (opts.docker ?? isDockerMode)(), (opts.override ?? getPipewireDeviceOverride)());
       for (const mac of retry.keys()) if (!selected.has(mac)) retry.delete(mac);
       if (selected.size === 0) return;
+      const key = [...selected].sort().join();
+      if (settled && settled.key === key && now() - settled.at < IDLE_CHECK_MS) return;
+      settled = null;
       const { devices } = await listBluetooth(connect);
+      let allConnected = true;
       for (const d of devices) {
         const mac = d.address.toUpperCase();
         if (!selected.has(mac)) continue;
-        if (d.connected) { retry.delete(mac); continue; }
+        if (d.connected) {
+          retry.delete(mac);
+          if (heldSeenDown.delete(mac)) releaseDisconnectHold(mac);
+          continue;
+        }
+        allConnected = false;
+        if (isHeldDisconnected(mac)) { retry.delete(mac); heldSeenDown.add(mac); continue; }
+        heldSeenDown.delete(mac);
         const st = retry.get(mac) ?? { nextAt: 0, delay: RECONNECT_BASE_MS };
         retry.set(mac, st);
         if (now() < st.nextAt) continue;
         try {
-          await connectBluetoothDevice(d.address, connect);
+          await connectBluetooth(d.address, connect);
           retry.delete(mac);
         } catch {
           st.nextAt = now() + st.delay;
           st.delay = Math.min(st.delay * 2, RECONNECT_MAX_MS);
         }
       }
+      if (allConnected) settled = { key, at: now() };
     } catch {
     }
   };

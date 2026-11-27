@@ -65,7 +65,7 @@ import {
   scanTiming,
   startScan,
 } from "./bluetooth.js";
-import { startBluetoothReconnector, bluetoothView, selectedBluetoothMacs, RECONNECT_BASE_MS, RECONNECT_MAX_MS } from "./bluetooth-reconnect.js";
+import { startBluetoothReconnector, bluetoothView, selectedBluetoothMacs, IDLE_CHECK_MS, RECONNECT_BASE_MS, RECONNECT_MAX_MS } from "./bluetooth-reconnect.js";
 import dbus from "dbus-next";
 import { spawn } from "node:child_process";
 
@@ -1690,6 +1690,20 @@ await test("buildEnv pins standalone device with node.dont-fallback; Docker and 
   try {
     assert.equal(buildEnv(mk("")).PIPEWIRE_PROPS, process.env.PIPEWIRE_PROPS, "no device: unchanged");
     assert.match(buildEnv(mk("alsa_x")).PIPEWIRE_PROPS ?? "", /node\.dont-fallback=true/, "standalone device: no fallback");
+    const prev = process.env.PIPEWIRE_PROPS;
+    try {
+      for (const [given, want] of [
+        ["{ media.role=Music }", "{ media.role=Music node.dont-fallback=true }"],
+        ["media.role=Music", "{ media.role=Music node.dont-fallback=true }"],
+        ["  ", "{ node.dont-fallback=true }"],
+      ]) {
+        process.env.PIPEWIRE_PROPS = given;
+        assert.equal(buildEnv(mk("alsa_x")).PIPEWIRE_PROPS, want, `existing ${JSON.stringify(given)}`);
+      }
+    } finally {
+      if (prev === undefined) delete process.env.PIPEWIRE_PROPS;
+      else process.env.PIPEWIRE_PROPS = prev;
+    }
     setDockerMode(true);
     assert.equal(buildEnv(mk("soloist-sink")).PIPEWIRE_PROPS, process.env.PIPEWIRE_PROPS, "Docker: unchanged");
   } finally {
@@ -3456,8 +3470,10 @@ class FakeDevice1 extends dbus.interface.Interface {
     if (this.calls <= this.failures) throw new dbus.DBusError("org.bluez.Error.Failed", "Host is down");
     this.onConnected();
   }
+  Disconnect() { this.onDisconnected(); }
+  onDisconnected = () => {};
 }
-FakeDevice1.configureMembers({ methods: { Connect: { inSignature: "", outSignature: "" } } });
+FakeDevice1.configureMembers({ methods: { Connect: { inSignature: "", outSignature: "" }, Disconnect: { inSignature: "", outSignature: "" } } });
 
 const SPEAKER = "4C:87:5D:12:A0:3F";
 const SPEAKER_NODE = "bluez_output.4C_87_5D_12_A0_3F.1";
@@ -3468,6 +3484,7 @@ async function withSpeaker(failures: number, fn: (addr: string, dev: FakeDevice1
   objs[path] = ifaces as unknown as Record<string, Record<string, dbus.Variant>>;
   await withDbus(objs, async (addr, owner) => {
     const dev = new FakeDevice1(failures, () => { objs[path]["org.bluez.Device1"].Connected = V("b", true); });
+    dev.onDisconnected = () => { objs[path]["org.bluez.Device1"].Connected = V("b", false); };
     owner.export(path, dev);
     await fn(addr, dev, (outs) => { const c = defaultConfig(); c.audio.outputs = outs; return c; });
   });
@@ -3533,6 +3550,44 @@ await test("bluetooth reconnect: backoff doubles slowly to a cap and stops once 
     clock.t += 10 * RECONNECT_MAX_MS;
     await r.tick();
     assert.equal(dev.calls, calls, "no further Connect once the device is deselected");
+    r.stop();
+  });
+});
+
+await test("bluetooth reconnect: a manual Disconnect holds until the operator connects again", async () => {
+  await withSpeaker(0, async (addr, dev, cfgFor) => {
+    const clock = fakeClock();
+    const c = btConnect(addr);
+    const r = startBluetoothReconnector(cfgFor([SPEAKER_NODE]), reconnectOpts(addr, clock, true));
+    await r.tick();
+    assert.equal(dev.calls, 1, "reconnected once at start");
+    await disconnectBluetooth(SPEAKER, c);
+    for (let i = 0; i < 4; i++) { clock.t += IDLE_CHECK_MS; await r.tick(); }
+    assert.equal(dev.calls, 1, "a manual Disconnect is not undone");
+    await connectBluetooth(SPEAKER, c);
+    assert.equal(dev.calls, 2);
+    dev.onDisconnected();
+    clock.t += IDLE_CHECK_MS;
+    await r.tick();
+    assert.equal(dev.calls, 3, "after a manual Connect, a drop-out is retried again");
+    r.stop();
+  });
+});
+
+await test("bluetooth reconnect: lists BlueZ only every IDLE_CHECK_MS while every selected device is connected", async () => {
+  await withSpeaker(0, async (addr, dev, cfgFor) => {
+    const clock = fakeClock();
+    const r = startBluetoothReconnector(cfgFor([SPEAKER_NODE]), reconnectOpts(addr, clock, true));
+    await r.tick();
+    await r.tick();
+    assert.equal(dev.calls, 1);
+    dev.onDisconnected();
+    clock.t += IDLE_CHECK_MS - 1;
+    await r.tick();
+    assert.equal(dev.calls, 1, "a settled reconnector does not poll BlueZ");
+    clock.t += 1;
+    await r.tick();
+    assert.equal(dev.calls, 2, "the drop-out is noticed at the idle check");
     r.stop();
   });
 });
@@ -3818,6 +3873,38 @@ await test("bluetooth pairing: cancelling a pending Pair calls CancelPairing, fa
   });
 });
 
+await test("bluetooth pairing: a cancel that lands while Pair still succeeds unpairs the device and fails as cancelled", async () => {
+  const objs: Objs = Object.fromEntries([ADAPTER(HCI0), btDevice(HCI0, SPEAKER, { name: "JBL Flip 6", paired: false })]);
+  await withDbus(objs, async (addr, owner) => {
+    const adapter = exportAdapter(owner, objs);
+    const dev = exportDevice(owner, objs, SPEAKER);
+    dev.CancelPairing = () => { dev.calls.push("CancelPairing"); };
+    dev.pairDelayMs = 300;
+    const first = pairBluetooth(SPEAKER, btConnect(addr));
+    const outcome = assert.rejects(first, (e: BluetoothError) => e.kind === "cancelled");
+    for (let i = 0; i < 300 && !dev.calls.includes("Pair"); i++) await new Promise((r) => setTimeout(r, 10));
+    await cancelPairing(btConnect(addr));
+    await outcome;
+    assert.ok(!dev.calls.some((c) => c.startsWith("Connect")), "never connected");
+    assert.ok(adapter.calls.includes(`RemoveDevice ${devPath(SPEAKER)}`), "pairing undone");
+  });
+});
+
+await test("bluetooth pairing: ends a running scan through the scan's own connection before Pair", async () => {
+  const objs: Objs = Object.fromEntries([ADAPTER(HCI0), btDevice(HCI0, SPEAKER, { name: "JBL Flip 6", paired: false })]);
+  await withDbus(objs, async (addr, owner) => {
+    const adapter = exportAdapter(owner, objs);
+    const dev = exportDevice(owner, objs, SPEAKER);
+    const c = btConnect(addr);
+    await startScan(c, 60_000);
+    await pairBluetooth(SPEAKER, c);
+    assert.deepEqual(adapter.calls, ["StartDiscovery", "StopDiscovery"]);
+    assert.equal(adapter.Discovering, false);
+    assert.equal((await getScan(c)).scanning, false, "the scan is over, not left running");
+    assert.deepEqual(dev.calls, ["Pair", "Connect trusted=true"]);
+  });
+});
+
 await test("bluetooth pairing: a Connect failure after a successful Pair keeps the pairing", async () => {
   const objs: Objs = Object.fromEntries([ADAPTER(HCI0), btDevice(HCI0, SPEAKER, { name: "Old Speaker", paired: false })]);
   await withDbus(objs, async (addr, owner) => {
@@ -3843,7 +3930,7 @@ await test("bluetooth pairing: auth failures map to clear errors and the device 
       const dev = exportDevice(owner, objs, SPEAKER);
       dev.pairError = type;
       await assert.rejects(pairBluetooth(SPEAKER, btConnect(addr)), (e: BluetoothError) => e.kind === kind && e.message === message);
-      assert.deepEqual(adapter.calls, ["StopDiscovery", `RemoveDevice ${devPath(SPEAKER)}`], type);
+      assert.deepEqual(adapter.calls, [`RemoveDevice ${devPath(SPEAKER)}`], type);
       assert.equal(dev.Trusted, false);
     });
   }
