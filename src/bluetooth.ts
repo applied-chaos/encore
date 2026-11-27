@@ -14,8 +14,7 @@ type Managed = Record<string, Record<string, Props>>;
 
 export const systemBus: BusConnect = () => dbus.systemBus();
 
-// BlueZ's default adapter is the first it registered, which is the lowest hciN.
-function defaultAdapter(objects: Managed): string | null {
+function lowestIndexAdapter(objects: Managed): string | null {
   const index = (p: string) => Number(/hci(\d+)$/.exec(p)?.[1] ?? Infinity);
   const adapters = Object.keys(objects)
     .filter((p) => "org.bluez.Adapter1" in objects[p])
@@ -28,7 +27,7 @@ function isAudio(d: Props): boolean {
 }
 
 export function parseBluetooth(objects: Managed): BluetoothStatus {
-  const adapter = defaultAdapter(objects);
+  const adapter = lowestIndexAdapter(objects);
   if (!adapter) return UNAVAILABLE;
   const devices: BluetoothDevice[] = [];
   for (const [path, ifaces] of Object.entries(objects)) {
