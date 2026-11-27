@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import {
-  PhArrowUpRight, PhBluetooth, PhBluetoothConnected, PhBluetoothSlash, PhSpeakerHifi, PhTrash, PhWarning, PhXCircle,
+  PhArrowUpRight, PhBluetooth, PhBluetoothConnected, PhBluetoothSlash, PhInfo, PhSpeakerHifi, PhTrash, PhWarning, PhXCircle,
 } from "@phosphor-icons/vue";
 
 const TROUBLESHOOTING_URL = "https://github.com/applied-chaos/encore/blob/develop/docs/adr/0033-bluetooth-via-host-bluez-over-system-bus.md";
