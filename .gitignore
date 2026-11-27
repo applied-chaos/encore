@@ -1,6 +1,6 @@
 # Secrets & local config
 .env
-.claude
+.pi-key
 .hardware
 config.yaml
 

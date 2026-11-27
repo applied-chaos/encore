@@ -40,7 +40,7 @@ SSH="ssh $SSH_OPTS $PI_USERNAME@$PI_IP"
    rsync -az --delete \
      --exclude='.git' --exclude='node_modules' --exclude='dist' \
      --exclude='.soloist-data' --exclude='.soloist-cache' --exclude='.hardware' \
-     --exclude='.impeccable' --exclude='.claude' --exclude='config.yaml' --exclude='.env' \
+     --exclude='.impeccable' --exclude='.claude' --exclude='.pi-key' --exclude='config.yaml' --exclude='.env' \
      -e "ssh $SSH_OPTS" \
      ./ $PI_USERNAME@$PI_IP:/opt/encore/build/
    ```
