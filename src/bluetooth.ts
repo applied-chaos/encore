@@ -45,7 +45,6 @@ export function parseBluetooth(objects: Managed): BluetoothStatus {
   return { available: true, devices };
 }
 
-// Never throws: no bus, no org.bluez or no adapter all read as "unavailable".
 export async function listBluetooth(connect: BusConnect = systemBus): Promise<BluetoothStatus> {
   let bus: dbus.MessageBus | undefined;
   let timer: NodeJS.Timeout | undefined;
@@ -66,6 +65,6 @@ export async function listBluetooth(connect: BusConnect = systemBus): Promise<Bl
     return UNAVAILABLE;
   } finally {
     clearTimeout(timer);
-    try { bus?.disconnect(); } catch { /* already gone */ }
+    try { bus?.disconnect(); } catch {}
   }
 }
