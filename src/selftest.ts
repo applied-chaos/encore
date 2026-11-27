@@ -3359,7 +3359,7 @@ await test("bluetooth: lists paired audio devices with connected state from Blue
     ADAPTER("/org/bluez/hci0"),
     btDevice("/org/bluez/hci0", "4C:87:5D:12:A0:3F", { name: "JBL Flip 6", connected: true }),
     btDevice("/org/bluez/hci0", "F4:4E:FD:61:0B:92", { name: "Kitchen Speaker" }),
-    btDevice("/org/bluez/hci0", "AA:AA:AA:AA:AA:01", { name: "Headset by icon", uuids: [], icon: "audio-headset" }),
+    btDevice("/org/bluez/hci0", "AA:AA:AA:AA:AA:01", { name: "Icon but no A2DP sink", uuids: [], icon: "audio-headset" }),
     btDevice("/org/bluez/hci0", "AA:AA:AA:AA:AA:02", { name: "Unpaired speaker", paired: false }),
     btDevice("/org/bluez/hci0", "AA:AA:AA:AA:AA:03", { name: "Keyboard", uuids: ["00001124-0000-1000-8000-00805f9b34fb"], icon: "input-keyboard" }),
   ]);
@@ -3367,7 +3367,6 @@ await test("bluetooth: lists paired audio devices with connected state from Blue
     const st = await listBluetooth(btConnect(addr));
     assert.equal(st.available, true);
     assert.deepEqual(st.devices, [
-      { address: "AA:AA:AA:AA:AA:01", name: "Headset by icon", connected: false },
       { address: "4C:87:5D:12:A0:3F", name: "JBL Flip 6", connected: true },
       { address: "F4:4E:FD:61:0B:92", name: "Kitchen Speaker", connected: false },
     ]);

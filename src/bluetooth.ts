@@ -24,8 +24,7 @@ function defaultAdapter(objects: Managed): string | null {
 }
 
 function isAudio(d: Props): boolean {
-  const uuids = (d.UUIDs?.value as string[] | undefined) ?? [];
-  return uuids.includes(A2DP_SINK_UUID) || String(d.Icon?.value ?? "").startsWith("audio-");
+  return ((d.UUIDs?.value as string[] | undefined) ?? []).includes(A2DP_SINK_UUID);
 }
 
 export function parseBluetooth(objects: Managed): BluetoothStatus {
