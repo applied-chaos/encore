@@ -27,12 +27,26 @@ async function loadSinks() {
   }
 }
 
-watch(loaded, (ok) => { if (ok && !summary.dockerMode) loadSinks(); }, { immediate: true });
+const btNames = ref<Record<string, string>>({});
+async function loadBtNames() {
+  try {
+    const r = await fetch("/api/bluetooth", { credentials: "same-origin" });
+    const devs: { address: string; name: string }[] = r.ok ? ((await r.json()).devices ?? []) : [];
+    btNames.value = Object.fromEntries(devs.map((d) => [d.address.toUpperCase().replace(/:/g, "_"), d.name]));
+  } catch {
+    btNames.value = {};
+  }
+}
+
+watch(loaded, (ok) => { if (ok && !summary.dockerMode) { loadSinks(); loadBtNames(); } }, { immediate: true });
 
 const deviceOptions = computed(() => {
   const opts = sinks.value.map((s) => ({ value: s.name, label: s.description || s.name }));
   const cur = String(c.soloist?.pipewireDevice ?? "");
-  if (cur && !opts.some((o) => o.value === cur)) opts.push({ value: cur, label: `${cur} (not detected)` });
+  if (cur && !opts.some((o) => o.value === cur)) {
+    const mac = /^bluez_output\.([0-9A-Fa-f]{2}(?:_[0-9A-Fa-f]{2}){5})/.exec(cur)?.[1].toUpperCase();
+    opts.push({ value: cur, label: `${(mac && btNames.value[mac]) || cur} (not detected)` });
+  }
   return opts;
 });
 

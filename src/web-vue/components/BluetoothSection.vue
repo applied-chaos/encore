@@ -1,10 +1,12 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from "vue";
-import { PhBluetooth, PhBluetoothConnected, PhBluetoothSlash } from "@phosphor-icons/vue";
+import { PhArrowUpRight, PhBluetooth, PhBluetoothConnected, PhBluetoothSlash, PhWarning } from "@phosphor-icons/vue";
+
+const TROUBLESHOOTING_URL = "https://github.com/applied-chaos/encore/blob/develop/docs/adr/0033-bluetooth-via-host-bluez-over-system-bus.md";
 
 const props = defineProps<{ placement: "docker" | "standalone"; outputDevice?: string }>();
 
-interface BtDevice { address: string; name: string; connected: boolean }
+interface BtDevice { address: string; name: string; connected: boolean; selected?: boolean; status?: "connected" | "disconnected" | "no-sink" }
 
 const available = ref(false);
 const devices = ref<BtDevice[]>([]);
@@ -24,7 +26,8 @@ onMounted(async () => {
 });
 
 const outputMac = computed(() => /^bluez_output\.([0-9A-Fa-f]{2}(?:_[0-9A-Fa-f]{2}){5})/.exec(props.outputDevice ?? "")?.[1].replace(/_/g, ":").toUpperCase());
-const isOutput = (d: BtDevice) => props.placement === "standalone" && d.connected && d.address.toUpperCase() === outputMac.value;
+const statusOf = (d: BtDevice) => d.status ?? (d.connected ? "connected" : "disconnected");
+const isOutput = (d: BtDevice) => props.placement === "standalone" && statusOf(d) === "connected" && d.address.toUpperCase() === outputMac.value;
 </script>
 
 <template>
@@ -46,16 +49,23 @@ const isOutput = (d: BtDevice) => props.placement === "standalone" && d.connecte
       <div v-if="devices.length" class="list">
         <div v-for="d in devices" :key="d.address" class="out dev">
           <div class="out-head">
-            <div class="tile" :class="{ live: d.connected }">
-              <PhBluetoothConnected v-if="d.connected" :size="19" weight="fill" />
+            <div class="tile" :class="{ live: statusOf(d) !== 'disconnected' }">
+              <PhBluetoothConnected v-if="statusOf(d) !== 'disconnected'" :size="19" weight="fill" />
               <PhBluetooth v-else :size="19" weight="fill" />
             </div>
             <div class="meta">
-              <div class="name" :class="{ live: d.connected }">{{ d.name }}</div>
+              <div class="name" :class="{ live: statusOf(d) !== 'disconnected' }">{{ d.name }}</div>
               <div class="mac">{{ d.address }}</div>
             </div>
-            <span class="pill" :class="d.connected ? 'ok' : 'idle'">{{ d.connected ? "Connected" : "Disconnected" }}</span>
+            <span class="pill" :class="{ ok: statusOf(d) === 'connected', warn: statusOf(d) === 'no-sink', idle: statusOf(d) === 'disconnected' }">{{ statusOf(d) === "connected" ? "Connected" : statusOf(d) === "no-sink" ? "No audio sink" : "Disconnected" }}</span>
             <span v-if="isOutput(d)" class="pill set">Output device</span>
+          </div>
+          <div v-if="statusOf(d) === 'no-sink'" class="hint warn inrow">
+            <PhWarning :size="16" weight="fill" />
+            <div class="grow"><b>Connected, but no audio sink appeared.</b> {{ placement === "docker"
+              ? "The host is probably running a Bluetooth-enabled PipeWire or PulseAudio, which takes the speaker away from Encore. Turn off Bluetooth audio on the host, then reconnect."
+              : "PipeWire on the host didn't create a sink for this speaker. Check that PipeWire's Bluetooth support is installed, then reconnect." }}
+              <a class="lnk" :href="TROUBLESHOOTING_URL" target="_blank" rel="noopener">Troubleshooting <PhArrowUpRight :size="16" weight="fill" /></a></div>
           </div>
         </div>
       </div>
@@ -69,7 +79,7 @@ const isOutput = (d: BtDevice) => props.placement === "standalone" && d.connecte
 .sect-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 14px; margin-bottom: 16px; }
 .sect-title { font-family: var(--disp); font-size: 16px; font-weight: 700; letter-spacing: -.01em; }
 .sect-sub { font-size: 12.5px; color: var(--dim); margin-top: 2px; }
-.dev-label { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+.dev-label { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; min-height: 20px; }
 
 .list { display: flex; flex-direction: column; gap: 10px; }
 .out { border: 1px solid var(--line); border-radius: 12px; background: var(--sub); overflow: hidden; }
@@ -84,9 +94,20 @@ const isOutput = (d: BtDevice) => props.placement === "standalone" && d.connecte
 .pill { white-space: nowrap; }
 .pill::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
 .pill.ok { background: var(--ok-s); color: var(--ok); }
+.pill.warn { background: var(--warn-s); color: var(--warn); }
 .pill.idle { background: var(--line); color: var(--dim); }
 .pill.set { background: var(--ind-s); color: var(--link); }
 .pill.set::before { display: none; }
+
+.hint { display: flex; gap: 10px; align-items: flex-start; font-size: 12.5px; line-height: 1.5; border-radius: 10px; padding: 10px 12px; }
+.hint svg { flex: 0 0 auto; margin-top: 1px; }
+.hint.warn { background: var(--warn-s); color: var(--warn); }
+.hint.warn b, .hint.warn svg { color: var(--warn); }
+.hint.warn b { font-weight: 600; }
+.hint .grow { flex: 1; }
+.hint a { font-weight: 600; white-space: nowrap; }
+.lnk { display: inline-flex; align-items: center; gap: 3px; }
+.inrow { margin: 0 14px 12px; }
 
 .empty { font-size: 13px; color: var(--faint); padding: 18px 0 4px; text-align: center; }
 .unavail { display: flex; align-items: center; gap: 10px; font-size: 13px; color: var(--dim); }

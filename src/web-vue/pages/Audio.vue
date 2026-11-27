@@ -6,7 +6,7 @@ import ToggleSwitch from "../components/ToggleSwitch.vue";
 import SectionCard from "../components/SectionCard.vue";
 import LoadingState from "../components/LoadingState.vue";
 import BluetoothSection from "../components/BluetoothSection.vue";
-import { PhBluetooth, PhBluetoothConnected, PhBroadcast, PhSpeakerHifi, PhWarning } from "@phosphor-icons/vue";
+import { PhBluetooth, PhBluetoothConnected, PhBroadcast, PhInfo, PhSpeakerHifi, PhWarning } from "@phosphor-icons/vue";
 
 // Synthetic sentinel node.name for the Snapcast toggle (mirrors SNAPCAST_KEY in
 // src/pipewire.ts). Real PipeWire nodes never use it.
@@ -45,6 +45,21 @@ async function refresh(force = false) {
 }
 onMounted(() => refresh());
 
+const btStatus = ref<Record<string, string>>({});
+const btNames = ref<Record<string, string>>({});
+onMounted(async () => {
+  try {
+    const res = await fetch("/api/bluetooth", { credentials: "same-origin" });
+    const data = res.ok ? await res.json() : null;
+    const devs: { address: string; name: string; status?: string }[] = data?.devices ?? [];
+    btStatus.value = Object.fromEntries(devs.map((d) => [d.address.toUpperCase(), d.status ?? ""]));
+    btNames.value = Object.fromEntries(devs.map((d) => [d.address.toUpperCase(), d.name]));
+  } catch {
+    btStatus.value = {};
+    btNames.value = {};
+  }
+});
+
 const refreshedLabel = computed(() =>
   refreshedAt.value ? `Updated ${new Date(refreshedAt.value).toLocaleTimeString()}` : "",
 );
@@ -54,6 +69,18 @@ const refreshedLabel = computed(() =>
 const rows = computed<PwSink[]>(() => buildOutputRows(sinks.value, c.audio.outputs, SNAPCAST_KEY));
 
 const btSelected = computed(() => rows.value.filter((s) => s.bluetooth && isOn(s)).length);
+
+const hardwareOn = computed(() => rows.value.some((s) => !s.bluetooth && s.name !== SNAPCAST_KEY && isOn(s)));
+const showDelayHint = computed(() => btSelected.value > 0 && hardwareOn.value);
+
+function kindOf(s: PwSink) {
+  if (isSnap(s)) return "Snapcast stream";
+  if (s.gone) {
+    const status = btStatus.value[s.description.toUpperCase()];
+    return status === "no-sink" ? "Bluetooth speaker · connected, no audio sink" : "Bluetooth speaker · disconnected, reconnecting";
+  }
+  return s.bluetooth ? "Bluetooth speaker" : "Hardware sink";
+}
 
 const isSnap = (s: PwSink) => s.name === SNAPCAST_KEY;
 const isOn = (s: PwSink) => (isSnap(s) ? c.audio.snapcast : c.audio.outputs.includes(s.name));
@@ -93,6 +120,10 @@ function setDelay(name: string, v: string) {
         <PhWarning :size="16" weight="fill" />
         <div><b>{{ btSelected }} Bluetooth outputs are selected.</b> While connected they share one Bluetooth radio, so expect dropouts, and they can drift out of step with each other.</div>
       </div>
+      <div v-if="showDelayHint" class="hint">
+        <PhInfo :size="16" weight="fill" />
+        <div><b>Bluetooth speakers play a little late.</b> To keep the hardware sinks in step with a Bluetooth output, give them a <b>Delay</b>.</div>
+      </div>
       <div v-for="s in rows" :key="s.name" class="out" :class="isOn(s) && !s.gone ? 'on' : 'off'">
         <div class="out-head">
           <div class="tile">
@@ -102,8 +133,8 @@ function setDelay(name: string, v: string) {
             <PhSpeakerHifi v-else :size="19" weight="fill" />
           </div>
           <div class="meta">
-            <div class="name">{{ s.description }}</div>
-            <div class="kind">{{ isSnap(s) ? "Snapcast stream" : s.gone ? "Bluetooth speaker · disconnected, reconnecting" : s.bluetooth ? "Bluetooth speaker" : "Hardware sink" }}</div>
+            <div class="name">{{ s.gone ? btNames[s.description.toUpperCase()] ?? s.description : s.description }}</div>
+            <div class="kind">{{ kindOf(s) }}</div>
           </div>
           <ToggleSwitch :on="isOn(s)" :label="`${s.description} output`" @toggle="toggle(s)" />
         </div>
@@ -140,8 +171,11 @@ function setDelay(name: string, v: string) {
 
 .hint { display: flex; gap: 10px; align-items: flex-start; font-size: 12.5px; line-height: 1.5; border-radius: 10px; padding: 10px 12px; }
 .hint svg { flex: 0 0 auto; margin-top: 1px; }
+.hint { background: var(--sub); border: 1px solid var(--line); color: var(--dim); }
+.hint b { color: var(--txt); font-weight: 600; }
 .hint.warn { background: var(--warn-s); color: var(--warn); }
-.hint.warn b { font-weight: 600; }
+.hint.warn { border-color: transparent; }
+.hint.warn b { color: var(--warn); }
 
 .out { border: 1px solid var(--line); border-radius: 12px; background: var(--sub); overflow: hidden; }
 .out.on { border-color: var(--ind); background: var(--ind-s); }
