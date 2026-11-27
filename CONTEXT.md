@@ -239,7 +239,10 @@ A second, session-gated WebSocket the Landing Page opens alongside the Soloist d
 stream — the Proxy's own operator channel, kept strictly separate so the Soloist data
 stream stays pure (Soloist frames verbatim, auth only). It always carries the Proxy
 Status frame; a Debug Page additionally subscribes to the live frame mirror, Client list,
-and Webhook Delivery History over it. Only a browser holding a Web Session may open it.
+and Webhook Delivery History over it. It also carries the `bluetooth_prompt` stream: a
+PIN, passkey or confirmation request from a Bluetooth Pairing, sent only to the browser
+session that started the pairing, which answers with a `bluetooth_answer` message. Only a
+browser holding a Web Session may open it.
 _Avoid_: Soloist data stream / control WebSocket (that is the `/` Downstream Client
 stream), Relay (an outbound bridge, not an operator channel).
 
@@ -247,7 +250,8 @@ stream), Relay (an outbound bridge, not an operator channel).
 A connection on the App-Control WebSocket. It observes (Proxy Status, and on request the
 frame mirror, Client list, and Webhook Delivery History) but is never a Downstream Client:
 it is not counted in the Client Count, never appears in the Client list, and can never
-send a frame to the Soloist WebSocket.
+send a frame to the Soloist WebSocket. The `bluetooth_prompt` channel is not a Debug
+Subscriber stream: it is never subscribed to or broadcast, only pushed to the pairing session.
 _Avoid_: Downstream Client (that consumes the Soloist data stream and may hold control).
 
 **Proxy Status**:

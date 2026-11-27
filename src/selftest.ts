@@ -13,6 +13,7 @@ import { shouldAutoplay, AUTOPLAY_FRAMES, autoplayFrames, listenParts, effective
 import { decodeFrame, SoloistHub, type UpstreamFrame } from "./hub.js";
 import { resolveWebhookUrl, WebhookQueue, WebhookHistory, postWebhook, WEBHOOK_RESP_BODY_CAP, WEBHOOK_RESP_HEADER_ALLOWLIST, type WebhookDelivery } from "./webhooks.js";
 import { SoloistRelay, pusherSubscribe } from "./relay.js";
+import { AGENT_PATH, attachPromptChannel, promptTiming } from "./bluetooth-agent.js";
 import { AppControl, appControlAllowed, sessionFingerprint, DEBUG_STREAMS, BUFFER_DROP_BYTES, BUFFER_CLOSE_BYTES, APP_CONTROL_PATH, APP_CONTROL_MAX_PAYLOAD } from "./appcontrol.js";
 import { DEBUG_STREAMS as WIRE_DEBUG_STREAMS, type ProxyStatus } from "./wire-contract.js";
 import { createServer } from "node:http";
@@ -128,6 +129,8 @@ type AppControlApi = {
   status: { value: any };
   connected: { value: boolean };
   stale: { value: boolean };
+  bluetoothPrompt: { value: any };
+  answerBluetoothPrompt(value: string | boolean | null): void;
   subscribe(streams: string[]): AppControlSub;
   start(): void;
   stop(): void;
@@ -2923,6 +2926,36 @@ await webTest("useAppControl sync lifecycle (status/stale/rings/reseed)", appctl
 });
 
 
+await webTest("useAppControl bluetooth prompt set/answer/closed", appctl, async () => {
+  const { factory, sockets } = fakeSocketFactory();
+  const ac = createAppControl({ url: "ws://x/ws/app", socketFactory: factory, backoffBaseMs: 1 });
+  ac.start();
+  sockets[0].open();
+  assert.equal(ac.bluetoothPrompt.value, null, "no prompt initially");
+  const prompt = { id: "p1", kind: "confirm", name: "Boom", passkey: "482019", deadline: Date.now() + 30000 };
+  sockets[0].deliver("bluetooth_prompt", prompt);
+  assert.deepEqual(ac.bluetoothPrompt.value, prompt, "a prompt message sets bluetoothPrompt");
+  sockets[0].deliver("bluetooth_prompt", { id: "other", closed: true });
+  assert.equal((ac.bluetoothPrompt.value as { id: string } | null)?.id, "p1", "closed for another id leaves the prompt");
+  sockets[0].deliver("bluetooth_prompt", { id: "p1", closed: true });
+  assert.equal(ac.bluetoothPrompt.value, null, "closed for the same id clears the prompt");
+  assert.ok(!JSON.parse(sockets[0].sent.at(-1)!).streams.includes("bluetooth_prompt"), "bluetooth_prompt is implicit, never subscribed");
+
+  sockets[0].deliver("bluetooth_prompt", { ...prompt, id: "p2", kind: "pin" });
+  const before = sockets[0].sent.length;
+  ac.answerBluetoothPrompt("1234");
+  assert.deepEqual(JSON.parse(sockets[0].sent[before]), { type: "bluetooth_answer", id: "p2", value: "1234" }, "answer is sent over the socket");
+  assert.equal(ac.bluetoothPrompt.value, null, "answering clears the prompt");
+  ac.answerBluetoothPrompt(null);
+  assert.equal(sockets[0].sent.length, before + 1, "answering with no prompt sends nothing");
+
+  sockets[0].deliver("bluetooth_prompt", { ...prompt, id: "p3" });
+  sockets[0].close();
+  assert.equal(ac.bluetoothPrompt.value, null, "a dropped socket clears the prompt");
+  ac.stop();
+});
+
+
 await webTest("useAppControl reconnect & heartbeat age-out", appctl, async () => {
   const { factory, sockets } = fakeSocketFactory();
   const ac = createAppControl({ url: "ws://x/ws/app", socketFactory: factory, backoffBaseMs: 1, staleMs: 20 });
@@ -3605,6 +3638,11 @@ class FakeDevice extends dbus.interface.Interface {
   pairError: string | null = null;
   connectError: string | null = null;
   pairDelayMs = 0;
+  agentCall: "RequestPinCode" | "RequestPasskey" | "RequestConfirmation" | null = null;
+  agentVia: { connect: () => dbus.MessageBus; sender: () => string } | null = null;
+  agentResult: unknown;
+  agentError = "";
+  get Alias() { return String(this.props().Alias.value); }
   private abortPair: (() => void) | null = null;
   constructor(private objects: Objs, private path: string) { super("org.bluez.Device1"); }
   CancelPairing() {
@@ -3621,6 +3659,18 @@ class FakeDevice extends dbus.interface.Interface {
       });
       this.abortPair = null;
     }
+    if (this.agentCall && this.agentVia) {
+      const bus = this.agentVia.connect();
+      try {
+        const agent = (await bus.getProxyObject(this.agentVia.sender(), AGENT_PATH)).getInterface("org.bluez.Agent1");
+        this.agentResult = await agent[this.agentCall](...(this.agentCall === "RequestConfirmation" ? [this.path, 123456] : [this.path]));
+      } catch (e) {
+        this.agentError = (e as { type: string }).type;
+        throw authFail(this.agentError.endsWith("Canceled") ? "org.bluez.Error.AuthenticationCanceled" : "org.bluez.Error.AuthenticationRejected");
+      } finally {
+        bus.disconnect();
+      }
+    }
     if (this.pairError) throw authFail(this.pairError);
     this.props().Paired = V("b", true);
   }
@@ -3632,7 +3682,10 @@ class FakeDevice extends dbus.interface.Interface {
   Disconnect() { this.calls.push("Disconnect"); this.props().Connected = V("b", false); }
 }
 FakeDevice.configureMembers({
-  properties: { Trusted: { signature: "b", access: dbus.interface.ACCESS_READWRITE } },
+  properties: {
+    Trusted: { signature: "b", access: dbus.interface.ACCESS_READWRITE },
+    Alias: { signature: "s", access: dbus.interface.ACCESS_READ },
+  },
   methods: {
     Pair: { inSignature: "", outSignature: "" },
     CancelPairing: { inSignature: "", outSignature: "" },
@@ -3777,19 +3830,207 @@ await test("bluetooth pairing: a Connect failure after a successful Pair keeps t
   });
 });
 
-await test("bluetooth pairing: a device needing a PIN fails clearly and is not left half-paired", async () => {
-  for (const type of ["org.bluez.Error.AuthenticationFailed", "org.bluez.Error.AuthenticationRejected", "org.bluez.Error.AuthenticationCanceled"]) {
+await test("bluetooth pairing: auth failures map to clear errors and the device is not left half-paired", async () => {
+  const cases: [string, string, string][] = [
+    ["org.bluez.Error.AuthenticationFailed", "auth", "The speaker rejected the PIN or passkey"],
+    ["org.bluez.Error.AuthenticationRejected", "auth", "The speaker rejected the PIN or passkey"],
+    ["org.bluez.Error.AuthenticationCanceled", "cancelled", "Bluetooth Pairing was cancelled"],
+  ];
+  for (const [type, kind, message] of cases) {
     const objs: Objs = Object.fromEntries([ADAPTER(HCI0), btDevice(HCI0, SPEAKER, { name: "Old Speaker", paired: false })]);
     await withDbus(objs, async (addr, owner) => {
       const adapter = exportAdapter(owner, objs);
       const dev = exportDevice(owner, objs, SPEAKER);
       dev.pairError = type;
-      await assert.rejects(pairBluetooth(SPEAKER, btConnect(addr)), (e: BluetoothError) =>
-        e.kind === "auth" && e.message === "This speaker needs a PIN or passkey, which Encore does not support yet");
+      await assert.rejects(pairBluetooth(SPEAKER, btConnect(addr)), (e: BluetoothError) => e.kind === kind && e.message === message);
       assert.deepEqual(adapter.calls, ["StopDiscovery", `RemoveDevice ${devPath(SPEAKER)}`], type);
       assert.equal(dev.Trusted, false);
     });
   }
+});
+
+type PromptMsg = { stream: string; data: { id: string; kind?: string; name?: string; passkey?: string; closed?: true } };
+
+async function withPairingPrompts(
+  fn: (t: {
+    addr: string; objs: Objs; dev: FakeDevice; adapter: FakeAdapter; amLog: string[];
+    a: PromptMsg[]; b: PromptMsg[]; fpA: string;
+    send: (who: "a" | "b", id: string, value: unknown) => void;
+    next: (pred?: (m: PromptMsg) => boolean) => Promise<PromptMsg>;
+    reset: () => void;
+  }) => Promise<void>,
+) {
+  const cfg = defaultConfig();
+  const ac = new AppControl(cfg);
+  attachPromptChannel(ac);
+  const server = createServer();
+  server.on("upgrade", (r, socket, head) => ac.handleUpgrade(r, socket, head));
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", () => r()));
+  const port = (server.address() as { port: number }).port;
+  const clients: WebSocket[] = [];
+  const open = async (token: string) => {
+    const ws = new WebSocket(`ws://127.0.0.1:${port}${APP_CONTROL_PATH}`, { headers: { cookie: `${SESSION_COOKIE}=${token}` } });
+    const msgs: PromptMsg[] = [];
+    ws.on("message", (d) => msgs.push(JSON.parse(d.toString())));
+    await once(ws, "open");
+    clients.push(ws);
+    return { ws, msgs };
+  };
+  const A = await open("tokenA");
+  const B = await open("tokenB");
+  for (let i = 0; i < 100 && ac.count() < 2; i++) await new Promise((r) => setTimeout(r, 5));
+  const objs: Objs = Object.fromEntries([ADAPTER(HCI0), btDevice(HCI0, SPEAKER, { name: "JBL Flip 6", paired: false })]);
+  try {
+    await withDbus(objs, async (addr, owner) => {
+      const adapter = exportAdapter(owner, objs);
+      const dev = exportDevice(owner, objs, SPEAKER);
+      const amLog: string[] = [];
+      let sender = "";
+      owner.addMethodHandler((msg: dbus.Message) => {
+        if (msg.interface === "org.bluez.AgentManager1") {
+          sender = msg.sender;
+          amLog.push(`${msg.member} ${(msg.body as unknown[]).join(" ")}`);
+        }
+        return null;
+      });
+      owner.export("/org/bluez", new FakeAgentManager());
+      dev.agentVia = { connect: btConnect(addr), sender: () => sender };
+      let seen = 0;
+      await fn({
+        addr, objs, dev, adapter, amLog, a: A.msgs, b: B.msgs, fpA: sessionFingerprint(`${SESSION_COOKIE}=tokenA`)!,
+        send: (who, id, value) => (who === "a" ? A : B).ws.send(JSON.stringify({ type: "bluetooth_answer", id, value })),
+        next: async (pred = () => true) => {
+          for (let i = 0; i < 400; i++) {
+            const found = A.msgs.slice(seen).findIndex(pred);
+            if (found >= 0) { const m = A.msgs[seen + found]; seen += found + 1; return m; }
+            await new Promise((r) => setTimeout(r, 10));
+          }
+          throw new Error("no App-Control message");
+        },
+        reset: () => {
+          Object.assign(objs, Object.fromEntries([btDevice(HCI0, SPEAKER, { name: "JBL Flip 6", paired: false })]));
+          dev.agentCall = null; dev.agentResult = undefined; dev.agentError = ""; dev.calls.length = 0; adapter.calls.length = 0; amLog.length = 0;
+        },
+      });
+    });
+  } finally {
+    for (const c of clients) c.close();
+    await ac.stop();
+    server.close();
+  }
+}
+
+class FakeAgentManager extends dbus.interface.Interface {
+  constructor() { super("org.bluez.AgentManager1"); }
+  RegisterAgent() {}
+  UnregisterAgent() {}
+  RequestDefaultAgent() {}
+}
+FakeAgentManager.configureMembers({
+  methods: {
+    RegisterAgent: { inSignature: "os", outSignature: "" },
+    UnregisterAgent: { inSignature: "o", outSignature: "" },
+    RequestDefaultAgent: { inSignature: "o", outSignature: "" },
+  },
+});
+
+const REGISTERED = [
+  `RegisterAgent ${AGENT_PATH} KeyboardDisplay`,
+  `RequestDefaultAgent ${AGENT_PATH}`,
+  `UnregisterAgent ${AGENT_PATH}`,
+];
+
+await test("bluetooth agent: PIN, passkey and confirm prompts reach only the initiating session and its answers drive BlueZ", async () => {
+  await withPairingPrompts(async (t) => {
+    const cases: [NonNullable<FakeDevice["agentCall"]>, string, string | boolean, unknown][] = [
+      ["RequestPinCode", "pin", "0000", "0000"],
+      ["RequestPasskey", "passkey", "042", 42],
+      ["RequestConfirmation", "confirm", true, null],
+    ];
+    for (const [call, kind, answer, expected] of cases) {
+      t.reset();
+      t.dev.agentCall = call;
+      const pairing = pairBluetooth(SPEAKER, btConnect(t.addr), t.fpA);
+      const prompt = (await t.next()).data;
+      assert.equal(prompt.kind, kind);
+      assert.equal(prompt.name, "JBL Flip 6");
+      assert.equal(prompt.passkey, kind === "confirm" ? "123456" : undefined);
+      t.send("b", prompt.id, answer);
+      t.send("a", "wrong-id", answer);
+      if (kind === "pin") { t.send("a", prompt.id, ""); t.send("a", prompt.id, "x".repeat(17)); }
+      if (kind === "passkey") t.send("a", prompt.id, "12ab");
+      if (kind === "confirm") t.send("a", prompt.id, "yes");
+      await new Promise((r) => setTimeout(r, 30));
+      assert.equal(t.dev.calls.includes("Connect trusted=true"), false, `${kind}: foreign or invalid answers are ignored`);
+      t.send("a", prompt.id, answer);
+      assert.deepEqual((await t.next()).data, { id: prompt.id, closed: true });
+      await pairing;
+      assert.deepEqual(t.dev.calls, ["Pair", "Connect trusted=true"]);
+      assert.deepEqual(t.dev.agentResult, expected, kind);
+      assert.deepEqual(t.amLog, REGISTERED);
+    }
+    assert.deepEqual(t.b, [], "a different session never sees a prompt");
+  });
+});
+
+await test("bluetooth agent: cancel and decline fail the pairing cleanly and a new pairing then succeeds", async () => {
+  await withPairingPrompts(async (t) => {
+    const cases: [NonNullable<FakeDevice["agentCall"]>, unknown, string, string, string][] = [
+      ["RequestPinCode", null, "org.bluez.Error.Canceled", "cancelled", "Bluetooth Pairing was cancelled"],
+      ["RequestConfirmation", false, "org.bluez.Error.Rejected", "auth", "The speaker rejected the PIN or passkey"],
+    ];
+    for (const [call, answer, bluezError, kind, message] of cases) {
+      t.reset();
+      t.dev.agentCall = call;
+      const pairing = pairBluetooth(SPEAKER, btConnect(t.addr), t.fpA);
+      const outcome = assert.rejects(pairing, (e: BluetoothError) => e.kind === kind && e.message === message);
+      const prompt = (await t.next()).data;
+      t.send("a", prompt.id, answer);
+      assert.deepEqual((await t.next()).data, { id: prompt.id, closed: true });
+      await outcome;
+      assert.equal(t.dev.agentError, bluezError);
+      assert.ok(t.adapter.calls.includes(`RemoveDevice ${devPath(SPEAKER)}`));
+      assert.equal(t.amLog.at(-1), `UnregisterAgent ${AGENT_PATH}`);
+    }
+    t.reset();
+    await pairBluetooth(SPEAKER, btConnect(t.addr), t.fpA);
+    assert.deepEqual(t.dev.calls, ["Pair", "Connect trusted=true"]);
+  });
+});
+
+await test("bluetooth agent: 30 s of silence cancels via CancelPairing, closes the prompt and frees the lock", async () => {
+  const real = { setTimer: promptTiming.setTimer, clearTimer: promptTiming.clearTimer };
+  let fire: (() => void) | null = null;
+  const cleared: unknown[] = [];
+  promptTiming.setTimer = (fn, ms) => { assert.equal(ms, 30_000); fire = fn; return "timer"; };
+  promptTiming.clearTimer = (h) => { cleared.push(h); };
+  try {
+    await withPairingPrompts(async (t) => {
+      t.reset();
+      t.dev.agentCall = "RequestPasskey";
+      const pairing = pairBluetooth(SPEAKER, btConnect(t.addr), t.fpA);
+      const outcome = assert.rejects(pairing, (e: BluetoothError) => e.kind === "cancelled");
+      const prompt = (await t.next()).data;
+      assert.equal(t.a.length, 1);
+      fire!();
+      assert.deepEqual((await t.next()).data, { id: prompt.id, closed: true });
+      await outcome;
+      assert.equal(t.dev.agentError, "org.bluez.Error.Canceled");
+      assert.ok(t.dev.calls.includes("CancelPairing"));
+      t.reset();
+      await pairBluetooth(SPEAKER, btConnect(t.addr), t.fpA);
+    });
+  } finally {
+    Object.assign(promptTiming, real);
+  }
+});
+
+await test("bluetooth agent: Just Works pairing sends no prompt but still registers and unregisters the agent", async () => {
+  await withPairingPrompts(async (t) => {
+    await pairBluetooth(SPEAKER, btConnect(t.addr), t.fpA);
+    assert.deepEqual(t.amLog, REGISTERED);
+    assert.deepEqual([t.a, t.b], [[], []]);
+  });
 });
 
 await test("bluetooth pairing: other failures are reported, and an already-paired device is kept", async () => {

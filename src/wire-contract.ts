@@ -57,3 +57,27 @@ export interface WebhookDelivery {
 // proxy_status is subscribed implicitly; the rest are opt-in.
 export const DEBUG_STREAMS = ["frame", "clients", "webhooks", "proxy_status"] as const;
 export type DebugStream = (typeof DEBUG_STREAMS)[number];
+
+export type BluetoothPromptKind = "pin" | "passkey" | "confirm";
+
+// Pushed on the "bluetooth_prompt" stream, only to the browser session that started the Bluetooth Pairing.
+export interface BluetoothPrompt {
+  id: string;
+  kind: BluetoothPromptKind;
+  name: string;
+  passkey?: string; // confirm only: the 6-digit code to compare with the speaker
+  deadline: number; // epoch ms after which the pairing cancels itself
+}
+
+// Pushed on "bluetooth_prompt" when a prompt is answered, cancelled or timed out.
+export interface BluetoothPromptClosed {
+  id: string;
+  closed: true;
+}
+
+// Browser -> Proxy over the App-Control WebSocket. value: PIN/passkey text, true/false for confirm, null to cancel.
+export interface BluetoothAnswer {
+  type: "bluetooth_answer";
+  id: string;
+  value: string | boolean | null;
+}

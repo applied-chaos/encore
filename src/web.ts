@@ -21,6 +21,7 @@ import {
   startScan,
 } from "./bluetooth.js";
 import { bluetoothView, selectedBluetoothMacs } from "./bluetooth-reconnect.js";
+import { sessionFingerprint } from "./appcontrol.js";
 import { restartSnapserver, snapcastNeedsRestart } from "./snapserver.js";
 import { safeStrEqual } from "./util.js";
 import { SESSION_COOKIE, signSession, sessionUser, webConfigured } from "./session.js";
@@ -135,11 +136,12 @@ function failClosed(res: ServerResponse): void {
   );
 }
 
-const BLUETOOTH_ACTIONS: Record<string, (address: unknown) => Promise<void>> = {
-  "/api/bluetooth/pair": pairBluetooth,
-  "/api/bluetooth/connect": connectBluetooth,
-  "/api/bluetooth/disconnect": disconnectBluetooth,
-  "/api/bluetooth/forget": forgetBluetooth,
+type BluetoothAction = (address: unknown, fingerprint: string | null) => Promise<void>;
+const BLUETOOTH_ACTIONS: Record<string, BluetoothAction> = {
+  "/api/bluetooth/pair": (address, fingerprint) => pairBluetooth(address, undefined, fingerprint),
+  "/api/bluetooth/connect": (address) => connectBluetooth(address),
+  "/api/bluetooth/disconnect": (address) => disconnectBluetooth(address),
+  "/api/bluetooth/forget": (address) => forgetBluetooth(address),
 };
 
 const BLUETOOTH_STATUS: Record<BluetoothErrorKind, number> = {
@@ -163,14 +165,14 @@ function sendBluetoothFailure(res: ServerResponse, err: unknown): void {
 async function handleBluetoothAction(
   req: IncomingMessage,
   res: ServerResponse,
-  action: (address: unknown) => Promise<void>,
+  action: BluetoothAction,
 ): Promise<void> {
   let address: unknown;
   try {
     address = (JSON.parse(await readBody(req)) as { address?: unknown } | null)?.address;
   } catch {}
   try {
-    await action(address);
+    await action(address, sessionFingerprint(req.headers.cookie));
     json(res, 200, { ok: true });
   } catch (err) {
     sendBluetoothFailure(res, err);
