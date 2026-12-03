@@ -101,6 +101,7 @@ audio:
     description: ""
     send_titles: true             # now-playing updates (mp3 and aac only)
     public: false                 # ask the server to list the stream in its directory
+    listen_url: ""                # where the Listener plays it, if not host:port/mount (e.g. behind a proxy)
 
 # Lyrics Overlay styling. The Proxy embeds this into the served overlay page; edit
 # here or in the web interface (Overlay section) with a live preview.
