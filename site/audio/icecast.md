@@ -44,6 +44,10 @@ The [Listener](/features/listener) can play the Icecast stream instead of Snapca
 Icecast server, so it also works away from your network, but they hear the music a few
 seconds after the room.
 
+Guests play from the address Encore sends the stream to. If listeners reach the server
+somewhere else, such as through a reverse proxy or under a different hostname, set
+**Stream URL** in **Settings → Listener** (`listen_url` in the config) to that address.
+
 Lyrics are timed to Spotify, so Encore delays them to match the stream:
 
 - Encore measures how far behind live a new listener starts on your server and shows it as
@@ -80,6 +84,7 @@ audio:
     description: ""
     send_titles: true
     public: false
+    listen_url: ""        # optional: where the Listener plays it from
 snapcast:
   listener_source: icecast   # snapcast | icecast
 ```

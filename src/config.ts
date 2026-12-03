@@ -116,6 +116,7 @@ export interface IcecastConfig {
   description: string;
   sendTitles: boolean; // push now-playing to /admin/metadata (non-Ogg formats only)
   public: boolean;     // ice-public: ask the server to list the stream on its YP directory
+  listenUrl: string;   // where the Listener plays the mount; "" = derived from host/port/mount
 }
 
 export interface AudioConfig {
@@ -482,7 +483,19 @@ function parseIcecast(raw: Record<string, unknown>): IcecastConfig {
     description: String(raw.description ?? "").trim(),
     sendTitles: coerceBool(raw.send_titles, true),
     public: coerceBool(raw.public, false),
+    listenUrl: parseListenUrl(raw.listen_url),
   };
+}
+
+function parseListenUrl(raw: unknown): string {
+  const s = String(raw ?? "").trim();
+  if (!s) return "";
+  try {
+    const u = new URL(s);
+    return u.protocol === "http:" || u.protocol === "https:" ? u.href : "";
+  } catch {
+    return "";
+  }
 }
 
 // The URL listeners play, e.g. https://radio.example.net/soloist. Empty without a host.
@@ -491,6 +504,12 @@ export function icecastListenUrl(i: IcecastConfig): string {
   const def = i.tls ? 443 : 80;
   const host = i.host.includes(":") && !i.host.startsWith("[") ? `[${i.host}]` : i.host;
   return `${i.tls ? "https" : "http"}://${host}${i.port === def ? "" : `:${i.port}`}${i.mount}`;
+}
+
+// The URL the Listener plays: the configured public URL when the server is published
+// somewhere other than where Soloist sends the source (a reverse proxy or CDN).
+export function icecastListenerUrl(i: IcecastConfig): string {
+  return i.listenUrl || icecastListenUrl(i);
 }
 
 export function defaultConfig(): Config {
@@ -573,8 +592,8 @@ function configToRaw(c: Config): Record<string, unknown> {
 }
 
 function icecastToRaw(i: IcecastConfig): Record<string, unknown> {
-  const { sendTitles, ...rest } = i;
-  return { ...rest, send_titles: sendTitles };
+  const { sendTitles, listenUrl, ...rest } = i;
+  return { ...rest, send_titles: sendTitles, listen_url: listenUrl };
 }
 
 // Set every leaf of `obj` onto the Document via setIn, so comments and layout on

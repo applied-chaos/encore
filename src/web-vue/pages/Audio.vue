@@ -23,7 +23,7 @@ const MAX_DELAY_MS = 5000;
 // edit. Same reactive proxy, so mutations still feed the shared dirty computed.
 interface IcecastCfg {
   enabled: boolean; host: string; port: number; tls: boolean; mount: string; username: string; password: string | boolean;
-  format: "mp3" | "aac" | "opus" | "vorbis"; bitrate: number; name: string; genre: string; description: string; sendTitles: boolean; public: boolean;
+  format: "mp3" | "aac" | "opus" | "vorbis"; bitrate: number; name: string; genre: string; description: string; sendTitles: boolean; public: boolean; listenUrl: string;
 }
 interface AudioCfg {
   audio: { snapcast: boolean; outputs: string[]; outputDelays: Record<string, number>; icecast: IcecastCfg };

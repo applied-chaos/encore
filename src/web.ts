@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { ConfigError, MIN_PASSWORD_LENGTH, applyApiConfig, configSummary, hashPassword, icecastListenUrl, isPasswordHashed, maskConfig, saveConfig, verifyPassword, type Config } from "./config.js";
+import { ConfigError, MIN_PASSWORD_LENGTH, applyApiConfig, configSummary, hashPassword, icecastListenerUrl, isPasswordHashed, maskConfig, saveConfig, verifyPassword, type Config } from "./config.js";
 import type { RelayStatus } from "./relay.js";
 import type { ExternalSnapcastStatus, IcecastStatus, ListenIcecast } from "./wire-contract.js";
 import type { SoloistControl } from "./supervisor.js";
@@ -115,7 +115,7 @@ export function listenBootstrap(cfg: Config): string {
 // The mount the Listener plays, or "" when it plays Snapcast or Icecast isn't set up.
 function listenerIcecastUrl(cfg: Config): string {
   const i = cfg.audio.icecast;
-  return cfg.listenerSource === "icecast" && i.enabled ? icecastListenUrl(i) : "";
+  return cfg.listenerSource === "icecast" && i.enabled ? icecastListenerUrl(i) : "";
 }
 
 // Tells the sign-in page whether to offer the public Listener to guests.

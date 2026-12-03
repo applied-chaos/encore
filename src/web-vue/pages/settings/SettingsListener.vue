@@ -17,7 +17,13 @@ const c = config as any;
 const listenerOn = computed(() => summary.listener === true);
 
 const ice = computed(() => c.audio.icecast);
-const iceWhere = computed(() => (ice.value.host ? `${ice.value.host}${ice.value.mount || "/soloist"}` : "your Icecast server"));
+const iceWhere = computed(() => ice.value.listenUrl?.trim() || (ice.value.host ? `${ice.value.host}${ice.value.mount || "/soloist"}` : "your Icecast server"));
+const iceDefaultUrl = computed(() => {
+  const i = ice.value;
+  if (!i.host) return "the Icecast server's address";
+  const host = i.host.includes(":") && !i.host.startsWith("[") ? `[${i.host}]` : i.host;
+  return `${i.tls ? "https" : "http"}://${host}${i.port === (i.tls ? 443 : 80) ? "" : `:${i.port}`}${i.mount || "/soloist"}`;
+});
 const iceStatus = ref<IcecastStatus | null>(null);
 let timer: number | undefined;
 async function refreshIce() {
@@ -88,6 +94,10 @@ const qrSvg = computed(() => {
           <span v-else class="pill idle">Not measured yet</span>
         </div>
         <div class="hint">Encore measures how far behind live a new listener starts and delays the lyrics by that much, plus each guest's own buffering. Guests can fine-tune it on the page.</div>
+      </div>
+      <div v-if="ice.enabled && c.listenerSource === 'icecast'" class="lag">
+        <TextField label="Stream URL" :placeholder="iceDefaultUrl" v-model="ice.listenUrl" />
+        <div class="hint">Where guests play the stream from, if it isn't the server Encore sends to (for example behind a reverse proxy). Leave blank to use {{ iceDefaultUrl }}.</div>
       </div>
     </div>
 

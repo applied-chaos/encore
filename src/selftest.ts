@@ -27,7 +27,7 @@ import { BASE_HEADER_SIZE, MessageType, clockOffsetMs, decodeHeader, decodeMessa
 import { SNAPSTREAM_PATH, proxyStreamUpgrade, handleListenerRequest, scopeSetVolume, mintListenerId, validListenerId } from "./snapstream-proxy.js";
 import { once } from "node:events";
 import { WebSocketServer, WebSocket, type RawData } from "ws";
-import { loadConfig, saveConfig, ensureSecrets, ConfigError, coerceBool, coerceInt, coerceFloat, maskConfig, configSummary, applyApiConfig, defaultConfig, soloistReady, hashPassword, verifyPassword, isPasswordHashed, MAX_OUTPUT_DELAY_MS, DEFAULT_OVERLAY, DEFAULT_SNAPSERVER_CONFIG, APPLY_STRATEGY, normalizeConfig, normalizeHexColor, icecastListenUrl, type ApplyStrategy, type Config } from "./config.js";
+import { loadConfig, saveConfig, ensureSecrets, ConfigError, coerceBool, coerceInt, coerceFloat, maskConfig, configSummary, applyApiConfig, defaultConfig, soloistReady, hashPassword, verifyPassword, isPasswordHashed, MAX_OUTPUT_DELAY_MS, DEFAULT_OVERLAY, DEFAULT_SNAPSERVER_CONFIG, APPLY_STRATEGY, normalizeConfig, normalizeHexColor, icecastListenUrl, icecastListenerUrl, type ApplyStrategy, type Config } from "./config.js";
 import { renderSnapserverConf, snapStreamSource, writeSnapserverConf, renderConfToFileFromPath } from "./snapserver.js";
 import { signSession, verifySession, parseCookies, sessionUser, webConfigured, SESSION_COOKIE } from "./session.js";
 import { relayView, overlayBootstrap, listenBootstrap, handleWebRequest } from "./web.js";
@@ -773,7 +773,7 @@ await test("loadConfig: literals, section defaults, missing file", async () => {
   assert.equal(cfg.listenerSource, "snapcast", "snapcast.listener_source absent -> snapcast");
   assert.deepEqual(cfg.audio.icecast, {
     enabled: false, host: "", port: 8000, tls: false, mount: "/soloist", username: "source", password: "",
-    format: "mp3", bitrate: 192, name: "", genre: "", description: "", sendTitles: true, public: false,
+    format: "mp3", bitrate: 192, name: "", genre: "", description: "", sendTitles: true, public: false, listenUrl: "",
   }, "audio.icecast absent -> off, defaults");
   const litPath = join(dir, "literal.yaml");
   writeFileSync(litPath, ['soloist:', '  device_name: "d"', '  api_key: "${API}"', "  extra_args: []", "proxy:", '  token: "t"'].join("\n"));
@@ -2337,6 +2337,11 @@ await test("Icecast config, masking and source request", async () => {
   assert.equal(cfg.audio.icecast.bitrate, 192, "unknown bitrate falls back to 192");
   assert.equal(icecastListenUrl(cfg.audio.icecast), "http://radio.lan:8000/live//", "listen URL keeps a non-default port");
   assert.equal(icecastListenUrl({ ...cfg.audio.icecast, tls: true, port: 443, mount: "/m" }), "https://radio.lan/m", "default TLS port omitted");
+  assert.equal(icecastListenerUrl(cfg.audio.icecast), "http://radio.lan:8000/live//", "listener falls back to the source URL");
+  assert.equal(icecastListenerUrl({ ...cfg.audio.icecast, listenUrl: "https://stream.example.net/party" }), "https://stream.example.net/party", "listener uses the public URL");
+  const withUrl = (listenUrl: string) => normalizeConfig({ ...cfg, audio: { ...cfg.audio, icecast: { ...cfg.audio.icecast, listenUrl } } } as Config).audio.icecast.listenUrl;
+  assert.equal(withUrl(" https://stream.example.net/party "), "https://stream.example.net/party", "listen_url round-trips trimmed");
+  assert.equal(withUrl("javascript:alert(1)"), "", "non-http listen_url is dropped");
 
   const masked = maskConfig(cfg) as any;
   assert.equal(masked.audio.icecast.password, true, "icecast password masked");
