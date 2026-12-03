@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.5.0](https://github.com/applied-chaos/encore/compare/v2.4.0...v2.5.0) (2026-12-03)
+
+
+### Features
+
+* let the Listener play Icecast from a different URL than Soloist publishes to ([2ef9f29](https://github.com/applied-chaos/encore/commit/2ef9f29013cdbf76686df0fee152f6bb0f2d8050))
+
 ## [2.4.0](https://github.com/applied-chaos/encore/compare/v2.3.1...v2.4.0) (2026-12-03)
 
 
