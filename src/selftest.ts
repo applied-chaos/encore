@@ -22,11 +22,12 @@ import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
 import type { ChildProcess } from "node:child_process";
 import { ExternalSnapcast } from "./snapexternal.js";
+import { IcecastOutput, burstLagMs, encoderArgs, listenersFromStats, nowPlayingTitle, sourceRequest } from "./icecast.js";
 import { BASE_HEADER_SIZE, MessageType, clockOffsetMs, decodeHeader, decodeMessage, encodeHello, encodeMessage, encodeTimeRequest, msToTimeval } from "./snapcast-protocol.js";
 import { SNAPSTREAM_PATH, proxyStreamUpgrade, handleListenerRequest, scopeSetVolume, mintListenerId, validListenerId } from "./snapstream-proxy.js";
 import { once } from "node:events";
 import { WebSocketServer, WebSocket, type RawData } from "ws";
-import { loadConfig, saveConfig, ensureSecrets, ConfigError, coerceBool, coerceInt, coerceFloat, maskConfig, configSummary, applyApiConfig, defaultConfig, soloistReady, hashPassword, verifyPassword, isPasswordHashed, MAX_OUTPUT_DELAY_MS, DEFAULT_OVERLAY, DEFAULT_SNAPSERVER_CONFIG, APPLY_STRATEGY, normalizeConfig, normalizeHexColor, type ApplyStrategy, type Config } from "./config.js";
+import { loadConfig, saveConfig, ensureSecrets, ConfigError, coerceBool, coerceInt, coerceFloat, maskConfig, configSummary, applyApiConfig, defaultConfig, soloistReady, hashPassword, verifyPassword, isPasswordHashed, MAX_OUTPUT_DELAY_MS, DEFAULT_OVERLAY, DEFAULT_SNAPSERVER_CONFIG, APPLY_STRATEGY, normalizeConfig, normalizeHexColor, icecastListenUrl, type ApplyStrategy, type Config } from "./config.js";
 import { renderSnapserverConf, snapStreamSource, writeSnapserverConf, renderConfToFileFromPath } from "./snapserver.js";
 import { signSession, verifySession, parseCookies, sessionUser, webConfigured, SESSION_COOKIE } from "./session.js";
 import { relayView, overlayBootstrap, listenBootstrap, handleWebRequest } from "./web.js";
@@ -148,7 +149,8 @@ const { createAppControl } = (appctl ?? {}) as {
 };
 
 const menuStatusMod = await loadRawTs("../src/web-vue/lib/menuStatus.ts");
-const { badgeLevel: mBadge, soloistLevel: mSoloist, relayLevel: mRelay, webhookLevel: mWebhook, worstBadge: mWorst, soloistText: mText } = (menuStatusMod ?? {}) as {
+const { badgeLevel: mBadge, soloistLevel: mSoloist, relayLevel: mRelay, webhookLevel: mWebhook, worstBadge: mWorst, soloistText: mText, icecastText: mIceText } = (menuStatusMod ?? {}) as {
+  icecastText(i: any, appLive: boolean): string;
   badgeLevel(i: any): string;
   soloistLevel(s: any, appLive: boolean, dataConnected: boolean): string;
   relayLevel(r: any, appLive: boolean): string;
@@ -768,6 +770,11 @@ await test("loadConfig: literals, section defaults, missing file", async () => {
   assert.equal(cfg.relay.channel, "", "relay.channel absent -> empty");
   assert.deepEqual(cfg.audio.externalSnapcast, { mode: "off", host: "", port: 4953 }, "audio.external_snapcast absent -> off, default port");
   assert.deepEqual(cfg.overlay, DEFAULT_OVERLAY, "overlay absent -> defaults");
+  assert.equal(cfg.listenerSource, "snapcast", "snapcast.listener_source absent -> snapcast");
+  assert.deepEqual(cfg.audio.icecast, {
+    enabled: false, host: "", port: 8000, tls: false, mount: "/soloist", username: "source", password: "",
+    format: "mp3", bitrate: 192, name: "", genre: "", description: "", sendTitles: true, public: false,
+  }, "audio.icecast absent -> off, defaults");
   const litPath = join(dir, "literal.yaml");
   writeFileSync(litPath, ['soloist:', '  device_name: "d"', '  api_key: "${API}"', "  extra_args: []", "proxy:", '  token: "t"'].join("\n"));
   assert.equal(loadConfig(litPath).soloist.apiKey, "${API}", "no interpolation: ${VAR} kept literal");
@@ -1175,7 +1182,8 @@ await test("wire contract is single-sourced", () => {
   assert.strictEqual(DEBUG_STREAMS, WIRE_DEBUG_STREAMS, "appcontrol re-exports the shared DEBUG_STREAMS, not a hand-copied fork");
   const relay = { enabled: false, connected: false, lastConnectAt: null, lastError: null };
   const status: ProxyStatus = buildProxyStatus(new SoloistHub("ws://127.0.0.1:1"), relay, new WebhookHistory());
-  assert.deepEqual(Object.keys(status).sort(), ["clients", "relay", "soloist", "webhook"], "ProxyStatus carries exactly the four wire fields");
+  assert.deepEqual(Object.keys(status).sort(), ["clients", "icecast", "relay", "soloist", "webhook"], "ProxyStatus carries exactly the five wire fields");
+  assert.equal(status.icecast, null, "no Icecast status outside Docker");
   assert.deepEqual(Object.keys(status.soloist).sort(), ["loggedIn", "state", "upstream"], "soloist sub-shape matches the client contract");
 });
 
@@ -2160,7 +2168,7 @@ await test("refreshSinkCache: populates the cache and stamps refreshedAt via an 
 
 
 const dcfg = (snapcast: boolean, outputs: string[], streamName = "Spotify", externalMode = "off"): Config =>
-  ({ audio: { snapcast, outputs, externalSnapcast: { mode: externalMode, host: "", port: 4953 } }, streamName }) as unknown as Config;
+  ({ audio: { snapcast, outputs, externalSnapcast: { mode: externalMode, host: "", port: 4953 }, icecast: { enabled: false, host: "" } }, streamName }) as unknown as Config;
 const monitorListing = [
   "soloist-sink:monitor_FL",
   "  |-> old_sink:playback_FL",
@@ -2183,7 +2191,7 @@ await test("pipewire routing helpers (targets/monitors/delays/tokens/filter-conf
   assert.deepEqual(parseMonitorTargets(""), [], "parseMonitorTargets: empty -> []");
 
   assert.deepEqual(desiredDelays(dcfg(true, ["alsa_x", "alsa_y"])), {}, "desiredDelays: no outputDelays configured -> {}");
-  const withDelay = { audio: { snapcast: true, outputs: ["alsa_x", "alsa_y", "snapcast"], outputDelays: { alsa_x: 250, alsa_y: 0, ghost: 10 }, externalSnapcast: { mode: "off" } }, streamName: "Spotify" } as unknown as Config;
+  const withDelay = { audio: { snapcast: true, outputs: ["alsa_x", "alsa_y", "snapcast"], outputDelays: { alsa_x: 250, alsa_y: 0, ghost: 10 }, externalSnapcast: { mode: "off" }, icecast: { enabled: false } }, streamName: "Spotify" } as unknown as Config;
   assert.deepEqual(desiredDelays(withDelay), { alsa_x: 250 }, "desiredDelays: only enabled hardware outputs with >0ms; snapcast/absent excluded");
 
   const tokens = buildDelayTokens({ "alsa_output.hw:0": 250, "alsa/weird name!": 100 });
@@ -2318,6 +2326,135 @@ await test("ExternalSnapcast push and pull feed captured PCM over TCP", async ()
 
 
 
+await test("Icecast config, masking and source request", async () => {
+  const cfg = normalizeConfig({
+    ...defaultConfig(),
+    listenerSource: "icecast",
+    audio: { ...defaultConfig().audio, icecast: { ...defaultConfig().audio.icecast, enabled: true, host: "radio.lan", mount: "live//", format: "opus", bitrate: 999, password: "pw", name: "Party\r\nX-Evil: 1" } },
+  } as Config);
+  assert.equal(cfg.listenerSource, "icecast", "listener_source round-trips");
+  assert.equal(cfg.audio.icecast.mount, "/live//", "mount gets a leading slash");
+  assert.equal(cfg.audio.icecast.bitrate, 192, "unknown bitrate falls back to 192");
+  assert.equal(icecastListenUrl(cfg.audio.icecast), "http://radio.lan:8000/live//", "listen URL keeps a non-default port");
+  assert.equal(icecastListenUrl({ ...cfg.audio.icecast, tls: true, port: 443, mount: "/m" }), "https://radio.lan/m", "default TLS port omitted");
+
+  const masked = maskConfig(cfg) as any;
+  assert.equal(masked.audio.icecast.password, true, "icecast password masked");
+  assert.equal(cfg.audio.icecast.password, "pw", "masking leaves the live config alone");
+  assert.equal((configSummary(cfg).secrets as Record<string, boolean>).icecastPassword, true, "summary reports the secret");
+  assert.equal(applyApiConfig(cfg, { audio: { icecast: { password: true, host: "b" } } }).audio.icecast.password, "pw", "masked true keeps the password");
+  assert.equal(applyApiConfig(cfg, { audio: { icecast: { password: "new" } } }).audio.icecast.password, "new", "a string replaces it");
+
+  const req = sourceRequest(cfg.audio.icecast);
+  assert.match(req, /^PUT \/live\/\/ HTTP\/1\.1\r\n/, "PUT to the mount");
+  assert.ok(req.includes(`Authorization: Basic ${Buffer.from("source:pw").toString("base64")}`), "Basic auth with source credentials");
+  assert.ok(req.includes("Content-Type: audio/ogg\r\n"), "Opus goes out as Ogg");
+  assert.ok(req.includes("Ice-Name: Party X-Evil: 1\r\n") && !req.includes("\r\nX-Evil"), "CR/LF in a header value can't inject a header");
+  assert.ok(req.endsWith("\r\n\r\n"), "headers terminated");
+  assert.ok(encoderArgs({ format: "mp3", bitrate: 128 }).join(" ").endsWith("-c:a libmp3lame -b:a 128k -flush_packets 1 -f mp3 pipe:1"), "MP3 via LAME");
+  assert.ok(encoderArgs({ format: "aac", bitrate: 96 }).join(" ").includes("-c:a aac -b:a 96k -flush_packets 1 -f adts pipe:1"), "AAC as ADTS");
+
+  const targets = desiredTargets({ ...cfg, audio: { ...cfg.audio, snapcast: false, outputs: ["soloist-icecast"] } });
+  assert.deepEqual(targets, ["soloist-icecast"], "enabled Icecast links its capture node once; not via outputs");
+});
+
+await test("Icecast lag, listeners and titles helpers", async () => {
+  assert.equal(burstLagMs(24_000 + 4 * 24_000, 24_000, 4000), 1000, "1s of burst beyond the live rate = 1s lag");
+  assert.equal(burstLagMs(1000, 24_000, 4000), 0, "never negative");
+  assert.equal(burstLagMs(1000, 0, 4000), null, "no rate -> unknown");
+  const stats = JSON.stringify({ icestats: { source: [{ listenurl: "http://h:8000/other", listeners: 9 }, { listenurl: "http://h:8000/soloist", listeners: 3 }] } });
+  assert.equal(listenersFromStats(stats, "/soloist"), 3, "listeners for our mount");
+  assert.equal(listenersFromStats(JSON.stringify({ icestats: { source: { listenurl: "http://h/soloist", listeners: 1 } } }), "/soloist"), 1, "single source object");
+  assert.equal(listenersFromStats("not json", "/soloist"), null, "bad body -> null");
+  const item = { decorations: { identity: { name: "Song" }, creators: [{ entity: { decorations: { identity: { name: "A" } } } }, { entity: { decorations: { identity: { name: "B" } } } }] } };
+  assert.equal(nowPlayingTitle({ item }), "A, B - Song", "Artist - Title");
+  assert.equal(nowPlayingTitle({}), "", "no item -> empty");
+});
+
+await test("IcecastOutput streams encoded audio after 100 Continue and reports auth failures", async () => {
+  const until = async (pred: () => boolean): Promise<void> => {
+    for (let i = 0; i < 400 && !pred(); i++) await new Promise((r) => setTimeout(r, 10));
+  };
+  type Fake = EventEmitter & { stdout: PassThrough; stdin: PassThrough; stderr: PassThrough; kill: () => void };
+  const fake = (): Fake => Object.assign(new EventEmitter(), { stdout: new PassThrough(), stdin: new PassThrough(), stderr: new PassThrough(), kill: () => {} });
+  const captures: Fake[] = [];
+  const encoders: Fake[] = [];
+  let relinks = 0;
+  const spawners = {
+    capture: () => { const f = fake(); captures.push(f); return f as unknown as ChildProcess; },
+    encoder: () => { const f = fake(); encoders.push(f); return f as unknown as ChildProcess; },
+  };
+
+  let reply = "HTTP/1.1 100 Continue\r\n\r\n";
+  let head = "";
+  const body: Buffer[] = [];
+  const srv = createTcpServer((sock) => {
+    let buf = Buffer.alloc(0);
+    let inBody = false;
+    sock.on("data", (d: Buffer) => {
+      if (inBody) return void body.push(d);
+      buf = Buffer.concat([buf, d]);
+      const end = buf.indexOf("\r\n\r\n");
+      if (end < 0) return;
+      const h = buf.subarray(0, end).toString();
+      if (h.startsWith("GET ")) return void sock.end("HTTP/1.1 404 Not Found\r\n\r\n");
+      head = h;
+      inBody = true;
+      if (buf.length > end + 4) body.push(buf.subarray(end + 4));
+      sock.write(reply);
+      if (!reply.includes(" 100 ")) sock.end();
+    });
+    sock.on("error", () => {});
+  });
+  await new Promise<void>((r) => srv.listen(0, "127.0.0.1", () => r()));
+  const cfg = defaultConfig();
+  cfg.audio.icecast = { ...cfg.audio.icecast, enabled: true, host: "127.0.0.1", port: (srv.address() as { port: number }).port, password: "pw", sendTitles: false };
+  const out = new IcecastOutput(cfg, () => relinks++, spawners);
+  try {
+    out.apply();
+    assert.equal(captures.length, 1, "pw-record spawned");
+    assert.equal(encoders.length, 1, "ffmpeg spawned");
+    assert.equal(relinks, 1, "relink requested for the capture node");
+
+    const pcm: Buffer[] = [];
+    encoders[0].stdin.on("data", (d: Buffer) => pcm.push(d));
+    captures[0].stdout.write(Buffer.from([1, 2]));
+    await until(() => pcm.length > 0);
+    assert.deepEqual(Buffer.concat(pcm), Buffer.from([1, 2]), "PCM goes to the encoder");
+
+    await until(() => out.status.connected);
+    assert.equal(out.status.connected, true, "100 Continue -> connected");
+    assert.match(head, /^PUT \/soloist HTTP\/1\.1/, "source PUT");
+    encoders[0].stdout.write(Buffer.from("mp3data"));
+    await until(() => body.length > 0);
+    assert.equal(Buffer.concat(body).toString(), "mp3data", "encoded bytes streamed after Continue");
+
+    encoders[0].emit("close", 1);
+    await until(() => encoders.length === 2);
+    assert.equal(encoders.length, 2, "a dead encoder restarts the pipeline");
+    assert.equal(captures.length, 2, "...capture too");
+
+    reply = "HTTP/1.1 401 Authentication Required\r\n\r\n";
+    cfg.audio.icecast = { ...cfg.audio.icecast, password: "wrong" };
+    out.apply();
+    await until(() => (out.status.lastError ?? "").startsWith("401"));
+    assert.equal(out.status.connected, false, "401 never connects");
+    assert.match(out.status.lastError ?? "", /^401 Authentication Required \(check the source username and password\)$/, "401 explained");
+
+    cfg.audio.icecast = { ...cfg.audio.icecast, host: "" };
+    out.apply();
+    assert.equal(out.status.lastError, "Icecast needs a server host", "no host explains why");
+    const spawned = encoders.length;
+    cfg.audio.icecast = { ...cfg.audio.icecast, enabled: false };
+    out.apply();
+    assert.equal(encoders.length, spawned, "disabled never spawns");
+    assert.deepEqual(out.status, { enabled: false, capturing: false, connected: false, listeners: null, lagMs: null, lagAt: null, lastError: null }, "off status");
+  } finally {
+    out.stop();
+    srv.close();
+  }
+});
+
 await test("ExternalSnapcast restarts a failed capture and retries a busy pull port", async () => {
   const until = async (pred: () => boolean | Promise<boolean>): Promise<void> => {
     for (let i = 0; i < 500 && !(await pred()); i++) await new Promise((r) => setTimeout(r, 10));
@@ -2369,7 +2506,7 @@ await test("reconcileOutputs delay lifecycle + no-delay parity", async () => {
     if (args.includes("-l")) return "";
     return "";
   };
-  const delayedCfg = { audio: { snapcast: false, outputs: ["alsa_x"], outputDelays: { alsa_x: 250 }, externalSnapcast: { mode: "off" } }, streamName: "Spotify" } as unknown as Config;
+  const delayedCfg = { audio: { snapcast: false, outputs: ["alsa_x"], outputDelays: { alsa_x: 250 }, externalSnapcast: { mode: "off" }, icecast: { enabled: false } }, streamName: "Spotify" } as unknown as Config;
   const res = await reconcileOutputs(delayedCfg, { run, spawn: spawner, retries: 1, intervalMs: 0 });
   assert.deepEqual(res.linked, ["alsa_x"], "reconcile+delay: reported linked under the real sink name");
   assert.equal(spawnedCmds.length, 1, "reconcile+delay: one filter-chain child spawned, not one per output");
@@ -2381,7 +2518,7 @@ await test("reconcileOutputs delay lifecycle + no-delay parity", async () => {
   await reconcileOutputs(delayedCfg, { run, spawn: spawner, retries: 1, intervalMs: 0 });
   assert.equal(spawnedCmds.length, 1, "reconcile+delay: same delay map does not respawn the child");
 
-  const undelayedCfg = { audio: { snapcast: false, outputs: ["alsa_x"], outputDelays: { alsa_x: 0 }, externalSnapcast: { mode: "off" } }, streamName: "Spotify" } as unknown as Config;
+  const undelayedCfg = { audio: { snapcast: false, outputs: ["alsa_x"], outputDelays: { alsa_x: 0 }, externalSnapcast: { mode: "off" }, icecast: { enabled: false } }, streamName: "Spotify" } as unknown as Config;
   const res3 = await reconcileOutputs(undelayedCfg, { run, spawn: spawner, retries: 1, intervalMs: 0 });
   assert.equal(killed, 1, "reconcile: delay dropped to 0 kills the running filter-chain child");
   assert.equal(spawnedCmds.length, 1, "reconcile: dropping to 0 does not spawn a new child");
@@ -2416,7 +2553,7 @@ await test("outputsNeedRelink + delay child respawns after it exits", async () =
     return { kill() {}, on(ev: string, fn: () => void) { if (ev === "exit") exits.push(fn); } } as unknown as ReturnType<Spawner>;
   };
   const run = graph("input.soloist-delay-alsa-y:input_FL\nalsa_y:playback_FL\n", "");
-  const delayedCfg = { audio: { snapcast: false, outputs: ["alsa_y"], outputDelays: { alsa_y: 100 }, externalSnapcast: { mode: "off" } }, streamName: "Spotify" } as unknown as Config;
+  const delayedCfg = { audio: { snapcast: false, outputs: ["alsa_y"], outputDelays: { alsa_y: 100 }, externalSnapcast: { mode: "off" }, icecast: { enabled: false } }, streamName: "Spotify" } as unknown as Config;
   await reconcileOutputs(delayedCfg, { run, spawn: spawner, retries: 1, intervalMs: 0 });
   exits.at(-1)!();
   await reconcileOutputs(delayedCfg, { run, spawn: spawner, retries: 1, intervalMs: 0 });
@@ -2603,6 +2740,16 @@ await test("listener: /listen gated by snapcast.listener", async () => {
   }
   lcfg.listenerAccent = "#8b5cf6";
   assert.ok(listenBootstrap(lcfg).includes('"accent":"#8b5cf6"'), "accent injected into Listener bootstrap");
+
+  const login = () => {
+    const r = fakeRes();
+    handleWebRequest(setupReq("GET", "/login"), r as unknown as ServerResponse, lcfg, path);
+    return r.body;
+  };
+  assert.match(login(), /window\.__ENCORE_LOGIN__=\{"listener":true\}/, "login page offers the Listener when it's on");
+  lcfg.listener = false;
+  assert.match(login(), /window\.__ENCORE_LOGIN__=\{"listener":false\}/, "...and not when it's off");
+  lcfg.listener = true;
   const lb = listenBootstrap(lcfg);
   assert.ok(lb.includes("Party \\u003c/script>"), "display name injected into bootstrap, '<' escaped");
   assert.ok(!lb.includes("</script>Party") && lb.split("</script>").length === 2, "display name cannot close the script tag");
@@ -3128,6 +3275,17 @@ await webTest("menuStatus derivation & precedence (ADR-0017)", menuStatusMod, as
   assert.equal(mText({ state: "running", upstream: true, loggedIn: false }, true, true), "Waiting for login");
   assert.equal(mText({ state: "stopped", upstream: false, loggedIn: null }, true, true), "Down");
   assert.equal(mText(soloist, true, false), "Disconnected", "data stream down shows Disconnected");
+
+  const ice = { enabled: true, connected: false, listeners: null, lastError: null };
+  assert.equal(mBadge({ ...base, icecast: ice }), "amber", "Icecast enabled but not connected is amber");
+  assert.equal(mBadge({ ...base, icecast: { ...ice, connected: true } }), "green", "live Icecast is green");
+  assert.equal(mBadge({ ...base, icecast: null }), "green", "no Icecast (standalone) is green");
+  assert.equal(mIceText(null, true), "—");
+  assert.equal(mIceText({ ...ice, enabled: false }, true), "Off");
+  assert.equal(mIceText(ice, true), "Connecting…");
+  assert.equal(mIceText({ ...ice, lastError: "401" }, true), "Not connected");
+  assert.equal(mIceText({ ...ice, connected: true, listeners: 3 }, true), "Live · 3");
+  assert.equal(mIceText({ ...ice, connected: true }, false), "—", "stale shows no value");
 });
 
 await webTest("useConfig.trySave guards the Enter-to-save path", useConfigMod, async () => {
@@ -3728,7 +3886,7 @@ await test("bluetooth state is not an input to Proxy Status (and so not to the M
   const hub = new SoloistHub("ws://127.0.0.1:1");
   const status = buildProxyStatus(hub, { enabled: false, connected: false } as never, new WebhookHistory());
   assert.ok(!JSON.stringify(status).toLowerCase().includes("bluetooth"));
-  assert.deepEqual(Object.keys(status).sort(), ["clients", "relay", "soloist", "webhook"]);
+  assert.deepEqual(Object.keys(status).sort(), ["clients", "icecast", "relay", "soloist", "webhook"]);
 });
 
 await test("GET /api/bluetooth requires a Web Session", async () => {

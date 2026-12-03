@@ -24,6 +24,22 @@ export interface ExternalSnapcastStatus {
   lastError: string | null;
 }
 
+export interface IcecastStatus {
+  enabled: boolean;
+  capturing: boolean;         // pw-record and the ffmpeg encoder are running
+  connected: boolean;         // the server accepted our source PUT
+  listeners: number | null;   // from the server's status-json.xsl; null when unknown
+  lagMs: number | null;       // how far behind live a new listener starts (burst-on-connect)
+  lagAt: number | null;       // when lagMs was measured (epoch ms)
+  lastError: string | null;
+}
+
+// Open (unauthenticated) Listener view of the Icecast source: where to play it and the lag.
+export interface ListenIcecast {
+  url: string;
+  lagMs: number | null;
+}
+
 // Compact status snapshot (buildProxyStatus): the webhook field is a summary only —
 // full delivery detail rides the separate `webhooks` stream.
 export interface ProxyStatus {
@@ -31,6 +47,7 @@ export interface ProxyStatus {
   clients: number;
   relay: RelayStatus;
   webhook: { at: number; type: string; status: number | null; ok: boolean } | null;
+  icecast: IcecastStatus | null; // null outside Docker, where there are no Audio Outputs
 }
 
 export interface ClientMeta {

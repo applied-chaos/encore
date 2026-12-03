@@ -15,8 +15,9 @@ This was originally built to accompany [Music Party](https://github.com/mintopia
 * **Websocket Relay** - Encore can make an outbound websocket connection, with optional authorisation, and relay everything over it, optionally speaking the Pusher protocol (e.g. Laravel Reverb) on a given channel.
 * **Webhooks** - Configure webhooks with a minimum interval, a secret, and hooks for particular events.
 * **Lyrics** - Fetches lyrics for the current song from [LRCLIB](https://lrclib.net/) and serves an unauthenticated HTML overlay for OBS or anything that can overlay a webpage.
-* **Listener** - An optional public page at `/listen` where guests can see what's playing, the queue and synced lyrics, and stream the music in their browser in sync with your Snapcast speakers. You set the title and accent colour.
+* **Listener** - An optional public page at `/listen` where guests can see what's playing, the queue and synced lyrics, and stream the music in their browser. It plays your Snapcast stream, in step with your speakers, or your Icecast stream, with the lyrics delayed to match. You set the title and accent colour, and the sign-in page links to it.
 * **Snapcast** - The docker version bundles a [Snapcast](https://github.com/badaix/snapcast) server for streaming audio around your network, and can also send the audio to an external Snapcast server.
+* **Icecast** - The docker version can stream to an [Icecast](https://icecast.org/) server you run, in MP3, AAC, Ogg Opus or Ogg Vorbis, with the current track as the stream title for MP3 and AAC.
 * **Autoplay** - Start playback in Soloist automatically once it authenticates with Spotify.
 * **PipeWire Included** - Soloist needs PipeWire, which most headless Linux distros don't ship. The docker version handles it for you; you just map the sound devices through.
 
@@ -165,6 +166,7 @@ AI tools (Claude, Codex) were used for writing this application.
 
 - [Spotify Soloist](https://developer.spotify.com/documentation/soloist)
 - [Snapcast](https://github.com/badaix/snapcast)
+- [Icecast](https://icecast.org/)
 - [LRCLIB](https://lrclib.net)
 
 ## Donations

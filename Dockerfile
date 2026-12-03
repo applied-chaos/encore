@@ -36,11 +36,12 @@ RUN set -eux; \
 
 # Audio path (ticket 06): PipeWire null-sink Soloist plays into, WirePlumber to
 # route the stream onto it, and the pw-* CLI used to probe the sink at startup.
+# ffmpeg encodes the Icecast output (ADR-0035).
 # dbus: WirePlumber runs under a private session bus (reserve-device /
 # portal-permissionstore plugins need one); machine-id lets that bus start.
 RUN set -eux; \
     apt-get update; \
-    apt-get install -y --no-install-recommends pipewire pipewire-bin libspa-0.2-bluetooth wireplumber dbus libatomic1; \
+    apt-get install -y --no-install-recommends pipewire pipewire-bin libspa-0.2-bluetooth wireplumber dbus libatomic1 ffmpeg; \
     dbus-uuidgen --ensure=/etc/machine-id; \
     rm -rf /var/lib/apt/lists/*
 COPY docker/pipewire/soloist-sink.conf /etc/pipewire/pipewire.conf.d/10-soloist-sink.conf

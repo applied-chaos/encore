@@ -60,6 +60,7 @@ export default defineConfig({
           { text: "Speakers & DACs", link: "/audio/outputs" },
           { text: "Snapcast server", link: "/audio/snapcast" },
           { text: "Sending to another Snapserver", link: "/audio/sending" },
+          { text: "Streaming to Icecast", link: "/audio/icecast" },
         ],
       },
       {

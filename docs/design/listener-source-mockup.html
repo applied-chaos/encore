@@ -1,0 +1,227 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Encore — Listener source mockup</title>
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Instrument+Sans:wght@400;500;600&display=swap" rel="stylesheet" />
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@phosphor-icons/web@2.1.1/src/fill/style.css" />
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@phosphor-icons/web@2.1.1/src/bold/style.css" />
+<style>
+:root {
+  --bg: #edece8; --card: #ffffff; --sub: #fbfbf9; --line: #e9e9e5; --line2: #dcdcd7;
+  --txt: #1b1b1a; --dim: #6d6d68; --faint: #78776f;
+  --ind: #0d9488; --ind-h: #0f766e; --ind-s: #e2f5f1; --link: #0f766e;
+  --ok: #16a34a; --ok-s: #eafaf0; --warn: #b45309; --warn-s: #fdf3e7; --on-ind: #fff;
+  --sans: 'Instrument Sans', system-ui, sans-serif; --disp: 'Space Grotesk', system-ui, sans-serif;
+  --sh: 0 1px 2px rgba(20, 20, 20, .05);
+  /* listener page accent (default teal) */
+  --ac: #2dd4bf; --ac-ink: #06231f;
+  --hero-a: #0f3b3a; --hero-b: #0d2b33; --hero-c: #121a2b; --panel-a: #142231; --panel-b: #101a27;
+  --h-fg: #fff; --h-fg2: rgba(255,255,255,.72); --h-fg3: rgba(255,255,255,.6); --h-fg4: rgba(255,255,255,.55);
+  --h-hair: rgba(255,255,255,.10); --h-track: rgba(255,255,255,.16);
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--txt); font-family: var(--sans); -webkit-font-smoothing: antialiased;
+  background-image: radial-gradient(760px 420px at 8% -6%, rgba(13,148,136,.14), transparent 60%), radial-gradient(720px 460px at 96% 4%, rgba(6,182,212,.10), transparent 60%); }
+.flabel { font-size: 11px; font-weight: 600; letter-spacing: .07em; text-transform: uppercase; color: var(--dim); margin-bottom: 6px; display: block; }
+.card { background: var(--card); border: 1px solid var(--line); border-radius: 16px; box-shadow: var(--sh); }
+.field { background: var(--sub); border: 1px solid var(--line2); border-radius: 10px; padding: 10px 12px; font-size: 14px; color: var(--txt); font-family: var(--sans); width: 100%; }
+.sw { width: 38px; height: 22px; border-radius: 20px; position: relative; flex: 0 0 auto; border: none; padding: 0; background: var(--ind); }
+.sw i { position: absolute; top: 2px; right: 2px; width: 18px; height: 18px; border-radius: 50%; background: #fff; box-shadow: 0 1px 2px rgba(0,0,0,.2); }
+
+/* scaffolding */
+.chrome { position: sticky; top: 0; z-index: 60; display: flex; flex-wrap: wrap; gap: 10px 22px; align-items: center; padding: 11px 20px; background: rgba(10,14,20,.9); color: #dbe4ef; font-size: 12.5px; }
+.chrome b { font-family: var(--disp); color: #fff; font-size: 14px; }
+.grp { display: flex; align-items: center; gap: 7px; }
+.grp > span { color: #8695a8; font-weight: 600; text-transform: uppercase; letter-spacing: .08em; font-size: 11px; }
+.seg2 { display: inline-flex; background: rgba(255,255,255,.07); border: 1px solid rgba(255,255,255,.12); border-radius: 9px; padding: 2px; }
+.seg2 button { font: inherit; font-weight: 600; font-size: 12px; color: #aab6c6; background: none; border: 0; border-radius: 7px; padding: 5px 10px; cursor: pointer; }
+.seg2 button.on { background: #2dd4bf; color: #06231f; }
+
+.wrap { max-width: 1180px; margin: 0 auto; padding: 28px 22px 60px; }
+.surface { font-size: 11px; font-weight: 700; letter-spacing: .12em; text-transform: uppercase; color: var(--faint); margin: 0 0 10px; }
+.annot { font-size: 12.5px; line-height: 1.5; color: var(--dim); border-left: 3px solid var(--ind); padding: 4px 12px; margin: 14px 0 34px; max-width: 760px; }
+.annot b { color: var(--txt); }
+
+/* Settings › Listener */
+.sect { padding: 22px; max-width: 720px; }
+.sect-title { font-family: var(--disp); font-size: 16px; font-weight: 700; }
+.sect-sub { font-size: 12.5px; color: var(--dim); margin-top: 2px; margin-bottom: 16px; }
+.frow { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding-bottom: 14px; }
+.ftitle { font-size: 14px; font-weight: 600; }
+.fhelp { font-size: 12.5px; color: var(--dim); margin-top: 3px; }
+.block { padding: 16px 0 4px; border-top: 1px solid var(--line); }
+.block + .block { margin-top: 12px; }
+.hint { font-size: 12px; color: var(--faint); margin-top: 6px; }
+.hint.warn { color: var(--warn); }
+.srcs { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.src { display: flex; gap: 12px; align-items: flex-start; padding: 12px 14px; border: 1px solid var(--line2); border-radius: 12px; background: var(--sub); cursor: pointer; text-align: left; font: inherit; color: inherit; }
+.src.on { border-color: var(--ind); background: var(--ind-s); box-shadow: 0 0 0 1px var(--ind) inset; }
+.src.dis { opacity: .55; cursor: default; }
+.src .tile { width: 34px; height: 34px; border-radius: 9px; flex: 0 0 auto; display: grid; place-items: center; background: var(--line); color: var(--faint); font-size: 17px; }
+.src.on .tile { background: var(--ind); color: var(--on-ind); }
+.src-name { font-size: 14px; font-weight: 600; }
+.src-sub { font-size: 12px; color: var(--dim); margin-top: 2px; line-height: 1.4; }
+.lagrow { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.pill { font-size: 12px; font-weight: 600; padding: 3px 10px; border-radius: 20px; display: inline-flex; align-items: center; gap: 6px; }
+.pill.ok { background: var(--ok-s); color: var(--ok); }
+.pill.ok::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
+.breakdown { font-size: 12px; color: var(--dim); font-variant-numeric: tabular-nums; }
+
+/* Listen page (from Listen.vue) */
+.listen { border-radius: 22px; padding: 22px; background: #0b1220;
+  background-image: radial-gradient(920px 540px at 4% -10%, rgba(45,212,191,.18), transparent 62%), radial-gradient(820px 560px at 100% 0%, rgba(56,189,248,.12), transparent 60%); }
+.hero, .lyr { position: relative; border-radius: 20px; overflow: hidden; border: 1px solid var(--h-hair); color: var(--h-fg); }
+.hero { background: linear-gradient(135deg, var(--hero-a), var(--hero-b) 55%, var(--hero-c)); box-shadow: 0 22px 54px rgba(4,14,26,.46); }
+.lyr { background: linear-gradient(180deg, var(--panel-a), var(--panel-b)); margin-top: 20px; }
+.hero-inner { padding: 26px 30px; }
+.art-row { display: flex; gap: 24px; align-items: center; }
+.art { width: 120px; height: 120px; border-radius: 16px; background: linear-gradient(135deg, #f59e0b, #db2777); box-shadow: 0 20px 44px rgba(0,0,0,.5); flex: 0 0 auto; }
+.status { font-size: 11px; font-weight: 700; letter-spacing: .14em; text-transform: uppercase; color: var(--h-fg3); display: flex; align-items: center; gap: 8px; }
+.status::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--ac); box-shadow: 0 0 8px var(--ac); }
+.title { margin: 8px 0 0; font-family: var(--disp); font-weight: 700; font-size: 30px; letter-spacing: -.025em; }
+.artist { margin: 4px 0 0; color: var(--h-fg2); font-size: 15px; }
+.tune { display: flex; align-items: center; flex-wrap: wrap; gap: 16px 18px; margin-top: 22px; padding-top: 20px; border-top: 1px solid var(--h-hair); }
+.go { display: inline-flex; align-items: center; gap: 10px; font: inherit; font-weight: 700; font-size: 15px; padding: 13px 20px; border-radius: 14px; background: rgba(255,255,255,.12); color: var(--h-fg); border: 1px solid var(--h-hair); }
+.spacer { flex: 1; }
+.vol { display: flex; align-items: center; gap: 11px; color: var(--h-fg2); }
+.vol span { display: block; width: 140px; height: 6px; border-radius: 4px; background: linear-gradient(90deg, #22b3a1, var(--ac)) 0 / 70% 100% no-repeat, var(--h-track); }
+.via { font-size: 12px; font-weight: 600; color: var(--h-fg3); display: inline-flex; align-items: center; gap: 6px; }
+
+.toggle { width: 100%; padding: 16px 22px; display: flex; justify-content: space-between; align-items: center; }
+.toggle-label { display: inline-flex; align-items: center; gap: 9px; font-family: var(--disp); font-weight: 700; font-size: 15px; }
+.toggle-right { display: flex; align-items: center; gap: 12px; }
+.sync-chip { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; color: var(--h-fg2); background: rgba(255,255,255,.08); border: 1px solid var(--h-hair); border-radius: 20px; padding: 5px 11px; cursor: pointer; font-family: var(--sans); }
+.sync-chip.open { background: rgba(45,212,191,.16); color: var(--h-fg); border-color: rgba(45,212,191,.4); }
+.sync { margin: 0 22px 6px; padding: 14px 16px; border-radius: 14px; background: rgba(255,255,255,.05); border: 1px solid var(--h-hair); }
+.sync-top { display: flex; align-items: center; justify-content: space-between; gap: 14px; flex-wrap: wrap; }
+.sync-title { font-size: 13px; font-weight: 700; }
+.sync-sub { font-size: 12px; color: var(--h-fg4); margin-top: 2px; }
+.stepper { display: inline-flex; align-items: center; gap: 4px; background: rgba(0,0,0,.22); border: 1px solid var(--h-hair); border-radius: 12px; padding: 3px; }
+.stepper button { width: 34px; height: 34px; border-radius: 9px; border: 0; background: rgba(255,255,255,.08); color: var(--h-fg); font-size: 15px; display: grid; place-items: center; cursor: pointer; }
+.stepper .val { min-width: 96px; text-align: center; font-family: var(--disp); font-weight: 700; font-size: 17px; font-variant-numeric: tabular-nums; }
+.stepper .val small { display: block; font-family: var(--sans); font-size: 10px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; color: var(--ac); }
+.sync-foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 10px; font-size: 12px; color: var(--h-fg4); font-variant-numeric: tabular-nums; }
+.linkbtn { background: none; border: 0; color: var(--ac); font: inherit; font-weight: 600; cursor: pointer; padding: 0; }
+.lyrics { display: flex; flex-direction: column; gap: 13px; text-align: center; padding: 14px 22px 24px; }
+.line { margin: 0; font-family: var(--disp); font-weight: 600; font-size: 18px; color: var(--h-fg4); }
+.line.past { color: rgba(255,255,255,.32); }
+.line.cur { color: var(--h-fg); font-size: 22px; font-weight: 700; }
+[hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<div class="chrome">
+  <b>Listener source</b>
+  <div class="grp"><span>Source</span><div class="seg2" id="srcseg"><button data-v="snapcast">Snapcast</button><button data-v="icecast" class="on">Icecast</button></div></div>
+  <div class="grp"><span>Lyrics sync</span><div class="seg2" id="syncseg"><button data-v="auto" class="on">Auto</button><button data-v="adjusted">Adjusted</button><button data-v="measuring">Measuring</button></div></div>
+</div>
+
+<div class="wrap">
+  <p class="surface">Settings › Listener</p>
+  <div class="card sect">
+    <div class="sect-title">Listener</div>
+    <div class="sect-sub">The public listen-along page anyone on your network can open at /listen.</div>
+    <div class="frow">
+      <div><div class="ftitle">Public listener page</div><div class="fhelp">Serve <code>/listen</code> so people on your network can tune in and sing along. No sign-in needed.</div></div>
+      <span class="sw"><i></i></span>
+    </div>
+
+    <!-- NEW -->
+    <div class="block">
+      <div class="flabel">Audio source</div>
+      <div class="srcs" role="radiogroup">
+        <button type="button" class="src" data-v="snapcast" role="radio"><span class="tile"><i class="ph-fill ph-broadcast"></i></span>
+          <span><span class="src-name">Snapcast</span><span class="src-sub" style="display:block">In step with the room. Best on the local network.</span></span></button>
+        <button type="button" class="src on" data-v="icecast" role="radio"><span class="tile"><i class="ph-fill ph-radio"></i></span>
+          <span><span class="src-name">Icecast</span><span class="src-sub" style="display:block">Plays from radio.example.net/soloist. Works anywhere, a few seconds behind.</span></span></button>
+      </div>
+      <div class="hint" data-only="snapcast">Listeners stream over the bundled Snapcast server, in step with every speaker.</div>
+      <div data-only="icecast" style="margin-top:12px">
+        <div class="lagrow">
+          <span class="flabel" style="margin:0">Stream lag</span>
+          <span class="pill ok">Measured · 4.2 s</span>
+          <span class="breakdown">encoder 0.3 s · server 3.9 s</span>
+        </div>
+        <div class="hint">Soloist measures the lag on the Icecast server and shifts the lyrics to match. Each listener's own buffer is measured in their browser. Listeners can fine-tune it on the page.</div>
+      </div>
+      <div class="hint warn" hidden id="ice-off-warn">Turn on the Icecast output in Audio first.</div>
+    </div>
+
+    <div class="block">
+      <label class="flabel">Display name</label><input class="field" placeholder="Encore" />
+      <div class="hint">Shown as the title on the listener page. Leave blank to show “Encore”.</div>
+    </div>
+  </div>
+  <div class="annot"><b>Settings.</b> A single choice between two cards, since the page uses one source at a time. You can only pick Icecast while the Icecast output is on. The measured lag appears only for Icecast. Display name, accent and link are unchanged.</div>
+
+  <p class="surface">/listen — Listener page</p>
+  <div class="listen">
+    <section class="hero"><div class="hero-inner">
+      <div class="art-row"><div class="art"></div>
+        <div><div class="status">Now playing</div><p class="title">Dancing on My Own</p><p class="artist">Robyn</p></div></div>
+      <div class="tune">
+        <span class="go"><i class="ph-fill ph-stop"></i>Stop</span>
+        <span class="via" id="via"><i class="ph-fill ph-radio"></i>Icecast</span>
+        <span class="spacer"></span>
+        <span class="vol"><i class="ph-fill ph-speaker-simple-high"></i><span></span></span>
+      </div>
+    </div></section>
+
+    <section class="lyr">
+      <div class="toggle">
+        <span class="toggle-label"><i class="ph-fill ph-microphone-stage"></i>Lyrics</span>
+        <span class="toggle-right">
+          <button type="button" class="sync-chip open" id="chip" data-only="icecast"><i class="ph-fill ph-timer"></i><span id="chiptxt">Synced · auto</span></button>
+          <i class="ph-bold ph-caret-down" style="transform:rotate(180deg);color:var(--h-fg3)"></i>
+        </span>
+      </div>
+
+      <div class="sync" id="sync" data-only="icecast">
+        <div class="sync-top">
+          <div><div class="sync-title">Lyrics timing</div><div class="sync-sub">Lyrics wait for your audio. If they're still early or late, nudge them.</div></div>
+          <div class="stepper">
+            <button type="button" aria-label="Lyrics earlier"><i class="ph-bold ph-minus"></i></button>
+            <div class="val" id="val">4.6 s<small id="valtag">Auto</small></div>
+            <button type="button" aria-label="Lyrics later"><i class="ph-bold ph-plus"></i></button>
+          </div>
+        </div>
+        <div class="sync-foot">
+          <span id="foot">Server 4.2 s + your player 0.4 s</span>
+          <button type="button" class="linkbtn" id="reset" hidden>Reset to auto</button>
+        </div>
+      </div>
+
+      <div class="lyrics">
+        <p class="line past">Somebody said you got a new friend</p>
+        <p class="line past">Does she love you better than I can?</p>
+        <p class="line cur">I'm in the corner, watching you kiss her</p>
+        <p class="line">I'm right over here, why can't you see me?</p>
+      </div>
+    </section>
+  </div>
+  <div class="annot"><b>Listener page.</b> Everything works the same for both sources. With Icecast, a timing chip appears in the Lyrics header and opens the panel shown here. The offset is the measured server lag plus this browser's own buffer. The ± buttons step by 0.25 s and the setting is saved in the listener's browser. With Snapcast there's no chip, because playback is already in step.</div>
+</div>
+
+<script>
+const $ = s => document.querySelectorAll(s);
+let src = 'icecast', sync = 'auto';
+function render() {
+  $('#srcseg button').forEach(b => b.classList.toggle('on', b.dataset.v === src));
+  $('#syncseg button').forEach(b => b.classList.toggle('on', b.dataset.v === sync));
+  $('.src').forEach(b => b.classList.toggle('on', b.dataset.v === src));
+  $('[data-only]').forEach(el => el.hidden = el.dataset.only !== src);
+  document.getElementById('via').innerHTML = src === 'icecast' ? '<i class="ph-fill ph-radio"></i>Icecast' : '<i class="ph-fill ph-broadcast"></i>Snapcast';
+  const val = document.getElementById('val'), reset = document.getElementById('reset'), foot = document.getElementById('foot'), chip = document.getElementById('chiptxt');
+  if (sync === 'auto') { val.innerHTML = '4.6 s<small>Auto</small>'; reset.hidden = true; foot.textContent = 'Server 4.2 s + your player 0.4 s'; chip.textContent = 'Synced · auto'; }
+  if (sync === 'adjusted') { val.innerHTML = '5.1 s<small>Auto +0.5 s</small>'; reset.hidden = false; foot.textContent = 'Server 4.2 s + your player 0.4 s + your nudge 0.5 s'; chip.textContent = 'Synced · +0.5 s'; }
+  if (sync === 'measuring') { val.innerHTML = '—<small>Measuring</small>'; reset.hidden = true; foot.textContent = 'Measuring stream lag… lyrics use the last known value (4.2 s) meanwhile.'; chip.textContent = 'Measuring…'; }
+}
+$('#srcseg button').forEach(b => b.onclick = () => { src = b.dataset.v; render(); });
+$('.src').forEach(b => b.onclick = () => { src = b.dataset.v; render(); });
+$('#syncseg button').forEach(b => b.onclick = () => { sync = b.dataset.v; render(); });
+render();
+</script>
+</body>
+</html>

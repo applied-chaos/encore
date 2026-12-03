@@ -2,14 +2,16 @@
 import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from "vue";
 import { readTrack, readPlayback, readQueue, applyAnchor, nowMs, fmtTime, type Track } from "../lib/wire";
 import { SnapClient, type SnapState } from "../lib/snapclient";
-import { PhSun, PhMoon, PhHeadphones, PhStop, PhSpeakerSimpleHigh, PhSpotifyLogo, PhVinylRecord, PhCaretDown, PhMusicNotesSimple, PhMusicNotes, PhArrowUpRight, PhMicrophoneStage } from "@phosphor-icons/vue";
+import { PhSun, PhMoon, PhHeadphones, PhStop, PhSpeakerSimpleHigh, PhSpotifyLogo, PhVinylRecord, PhCaretDown, PhMusicNotesSimple, PhMusicNotes, PhArrowUpRight, PhMicrophoneStage, PhRadio, PhTimer, PhMinus, PhPlus } from "@phosphor-icons/vue";
 import SiteFooter from "../components/SiteFooter.vue";
 import Marquee from "../components/Marquee.vue";
 import { hexToHsl, luminance } from "../lib/color";
 import { useTheme } from "../composables/useTheme";
 import { currentIndex, fetchSyncedLyrics, type LyricLine } from "../lib/overlay-engine";
 
-const boot = (window as unknown as { __SOLOIST_LISTEN__?: { token?: string; displayName?: string; accent?: string } }).__SOLOIST_LISTEN__;
+interface ListenBoot { token?: string; displayName?: string; accent?: string; source?: "snapcast" | "icecast"; icecastUrl?: string }
+const boot = (window as unknown as { __SOLOIST_LISTEN__?: ListenBoot }).__SOLOIST_LISTEN__;
+const icecastUrl = boot?.source === "icecast" ? boot.icecastUrl ?? "" : "";
 
 const track = ref<Track | null>(null);
 const queue = ref<Track[]>([]);
@@ -58,7 +60,42 @@ const sceneVars = computed(() => {
   };
 });
 
-const lyricIdx = computed(() => (lyrics.value.length ? currentIndex(lyrics.value, positionMs.value / 1000) : -1));
+// Icecast reaches this browser seconds behind Spotify's position (ADR-0035), so the lyrics
+// wait for it: the server's measured burst lag + this player's own buffering + a nudge.
+const NUDGE_KEY = "encore.listen.lyricsNudgeMs";
+const NUDGE_STEP_MS = 250;
+const serverLagMs = ref<number | null>(null);
+const playerLagMs = ref(0);
+const nudgeMs = ref(Number(localStorage.getItem(NUDGE_KEY)) || 0);
+const syncOpen = ref(false);
+const autoLagMs = computed(() => (serverLagMs.value ?? 0) + playerLagMs.value);
+const lyricsLagMs = computed(() => (icecastUrl && wantStream.value ? Math.max(0, autoLagMs.value + nudgeMs.value) : 0));
+function nudge(delta: number) {
+  nudgeMs.value += delta;
+  localStorage.setItem(NUDGE_KEY, String(nudgeMs.value));
+}
+function resetNudge() {
+  nudgeMs.value = 0;
+  localStorage.removeItem(NUDGE_KEY);
+}
+const secs = (ms: number) => `${(ms / 1000).toFixed(1)} s`;
+const signedSecs = (ms: number) => `${ms > 0 ? "+" : "−"}${(Math.abs(ms) / 1000).toFixed(2).replace(/0$/, "")} s`;
+const syncChip = computed(() => (serverLagMs.value === null ? "Measuring…" : nudgeMs.value ? `Synced · ${signedSecs(nudgeMs.value)}` : "Synced · auto"));
+const syncFoot = computed(() => {
+  if (serverLagMs.value === null) return "Measuring the stream lag. Until then, lyrics only allow for your player's buffering.";
+  const parts = [`Server ${secs(serverLagMs.value)}`, `your player ${secs(playerLagMs.value)}`];
+  if (nudgeMs.value) parts.push(`your nudge ${signedSecs(nudgeMs.value)}`);
+  return parts.join(" + ");
+});
+
+async function refreshLag() {
+  try {
+    const r = await fetch("/api/listen/icecast");
+    if (r.ok) serverLagMs.value = (await r.json()).lagMs ?? null;
+  } catch { /* keep last known lag */ }
+}
+
+const lyricIdx = computed(() => (lyrics.value.length ? currentIndex(lyrics.value, Math.max(0, positionMs.value - lyricsLagMs.value) / 1000) : -1));
 
 function trackKey(t: Track) { return t.uri || `${t.artist}|${t.title}`; }
 
@@ -141,6 +178,38 @@ const snap = new SnapClient(
   `${location.protocol === "https:" ? "wss:" : "ws:"}//${location.host}/stream`,
 );
 const wantStream = ref(false);
+
+// Icecast plays the mount straight from the operator's server in an <audio> element.
+const audio = icecastUrl ? new Audio() : null;
+let audioOpenedAt = 0;
+function openIcecast() {
+  if (!audio) return;
+  snapState.value = "connecting";
+  audio.src = icecastUrl;
+  audioOpenedAt = Date.now();
+  playerLagMs.value = 0;
+  audio.play().catch(() => {});
+}
+function closeIcecast() {
+  if (!audio) return;
+  audio.pause();
+  audio.removeAttribute("src");
+  audio.load();
+  snapState.value = "idle";
+}
+if (audio) {
+  audio.volume = volume.value / 100;
+  audio.addEventListener("playing", () => { snapState.value = "playing"; streamBackoffMs = 1000; });
+  const retry = () => {
+    if (!wantStream.value || closed || !audio.getAttribute("src")) return;
+    snapState.value = "error";
+    clearTimeout(streamTimer);
+    streamTimer = setTimeout(() => { if (wantStream.value) openIcecast(); }, streamBackoffMs);
+    streamBackoffMs = Math.min(streamBackoffMs * 2, 15000);
+  };
+  audio.addEventListener("error", retry);
+  audio.addEventListener("ended", retry);
+}
 const snapActive = computed(() => wantStream.value);
 const statusText = computed(() => (anchor.speed > 0 ? "Now playing" : "Paused"));
 const idle = computed(() => !track.value);
@@ -157,30 +226,46 @@ const snapLabel = computed(() => {
 function onVolume(e: Event) {
   const p = Number((e.target as HTMLInputElement).value);
   volume.value = p;
-  snap.setVolume(p);
+  if (audio) audio.volume = p / 100;
+  else snap.setVolume(p);
 }
 
 function toggleSnap() {
   clearTimeout(streamTimer);
   streamBackoffMs = 1000;
   wantStream.value = !wantStream.value;
+  if (audio) {
+    if (wantStream.value) openIcecast();
+    else closeIcecast();
+    return;
+  }
   if (wantStream.value) snap.start();
   else snap.stop();
 }
 
+let lagTimer: ReturnType<typeof setInterval> | undefined;
 onMounted(() => {
   connect();
   tick = setInterval(() => {
     positionMs.value = Math.max(0, durationMs.value ? Math.min(durationMs.value, nowMs(anchor)) : nowMs(anchor));
+    // Time the element has spent buffering or stalled since it opened the stream.
+    // Only once audio has started: a blocked or failed play() would otherwise grow without bound.
+    if (audio && wantStream.value && audioOpenedAt && audio.currentTime > 0) playerLagMs.value = Math.max(0, Date.now() - audioOpenedAt - audio.currentTime * 1000);
   }, 250);
+  if (audio) {
+    void refreshLag();
+    lagTimer = setInterval(refreshLag, 60_000);
+  }
 });
 onUnmounted(() => {
   closed = true;
   clearTimeout(timer);
   clearTimeout(streamTimer);
   clearInterval(tick);
+  clearInterval(lagTimer);
   ws?.close();
   snap.stop();
+  closeIcecast();
 });
 </script>
 
@@ -253,6 +338,7 @@ onUnmounted(() => {
                 <PhHeadphones v-else :size="19" weight="fill" />
                 {{ snapActive ? "Stop" : "Stream here" }}
               </button>
+              <span v-if="snapActive && audio" class="via"><PhRadio :size="14" weight="fill" />Icecast</span>
               <template v-if="snapActive">
                 <span class="spacer"></span>
                 <label class="vol">
@@ -286,10 +372,38 @@ onUnmounted(() => {
       </div>
 
       <section v-if="track && lyrics.length" class="lyr" aria-label="Lyrics">
-        <button type="button" class="toggle" :aria-expanded="lyricsOpen" @click="lyricsOpen = !lyricsOpen">
-          <span class="toggle-label"><PhMicrophoneStage :size="17" weight="fill" aria-hidden="true" />Lyrics</span>
-          <PhCaretDown :size="18" weight="bold" class="caret" :class="{ open: lyricsOpen }" aria-hidden="true" />
-        </button>
+        <div class="lyr-head">
+          <button type="button" class="toggle" :aria-expanded="lyricsOpen" @click="lyricsOpen = !lyricsOpen">
+            <span class="toggle-label"><PhMicrophoneStage :size="17" weight="fill" aria-hidden="true" />Lyrics</span>
+            <PhCaretDown :size="18" weight="bold" class="caret" :class="{ open: lyricsOpen }" aria-hidden="true" />
+          </button>
+          <button
+            v-if="audio && snapActive && lyricsOpen" type="button" class="sync-chip" :class="{ open: syncOpen }"
+            :aria-expanded="syncOpen" aria-controls="lyrics-sync" @click="syncOpen = !syncOpen"
+          >
+            <PhTimer :size="14" weight="fill" aria-hidden="true" />{{ syncChip }}
+          </button>
+        </div>
+        <div v-if="audio && snapActive && lyricsOpen && syncOpen" id="lyrics-sync" class="sync">
+          <div class="sync-top">
+            <div>
+              <div class="sync-title">Lyrics timing</div>
+              <div class="sync-sub">Lyrics wait for your audio. If they're still early or late, nudge them.</div>
+            </div>
+            <div class="stepper">
+              <button type="button" aria-label="Lyrics earlier" @click="nudge(-NUDGE_STEP_MS)"><PhMinus :size="15" weight="bold" /></button>
+              <div class="val" aria-live="polite">
+                {{ serverLagMs === null ? "—" : secs(lyricsLagMs) }}
+                <small>{{ serverLagMs === null ? "Measuring" : nudgeMs ? `Auto ${signedSecs(nudgeMs)}` : "Auto" }}</small>
+              </div>
+              <button type="button" aria-label="Lyrics later" @click="nudge(NUDGE_STEP_MS)"><PhPlus :size="15" weight="bold" /></button>
+            </div>
+          </div>
+          <div class="sync-foot">
+            <span>{{ syncFoot }}</span>
+            <button v-if="nudgeMs" type="button" class="linkbtn" @click="resetNudge">Reset to auto</button>
+          </div>
+        </div>
         <div v-if="lyricsOpen" ref="lyricsEl" class="lyrics">
           <p v-for="(l, i) in lyrics" :key="i" class="line" :class="{ cur: i === lyricIdx, past: lyricIdx >= 0 && i < lyricIdx }">{{ l.text || "♪" }}</p>
         </div>
@@ -333,7 +447,7 @@ onUnmounted(() => {
 .live.down .live-dot { background: var(--warn); box-shadow: 0 0 8px var(--warn); animation: pulse 1.4s ease-in-out infinite; }
 @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }
 .theme { display: grid; place-items: center; padding: 0; width: 36px; height: 36px; border-radius: 10px; cursor: pointer; background: var(--card); color: var(--txt); border: 1px solid var(--line); }
-.theme:focus-visible, .go:focus-visible, .spot:focus-visible, .toggle:focus-visible, .vol input:focus-visible { outline: 2px solid var(--ac); outline-offset: 3px; }
+.theme:focus-visible, .go:focus-visible, .spot:focus-visible, .toggle:focus-visible, .vol input:focus-visible, .sync-chip:focus-visible, .stepper button:focus-visible, .linkbtn:focus-visible { outline: 2px solid var(--ac); outline-offset: 3px; }
 
 .deck { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(332px, 1fr); gap: 20px; align-items: start; }
 .hero, .rail, .lyr { position: relative; border-radius: 20px; overflow: hidden; border: 1px solid var(--h-hair); color: var(--h-fg); }
@@ -407,6 +521,25 @@ onUnmounted(() => {
 .qempty { margin: 0; padding: 4px 20px 18px; font-size: 13px; color: var(--h-fg4); }
 
 .lyr { margin-top: 20px; }
+.lyr-head { position: relative; }
+.sync-chip {
+  position: absolute; right: 52px; top: 50%; transform: translateY(-50%);
+  display: inline-flex; align-items: center; gap: 6px; font: inherit; font-size: 12px; font-weight: 600; color: var(--h-fg2);
+  background: rgba(255,255,255,.08); border: 1px solid var(--h-hair); border-radius: 20px; padding: 5px 11px; cursor: pointer;
+}
+.sync-chip.open { background: color-mix(in srgb, var(--ac), transparent 84%); color: var(--h-fg); border-color: color-mix(in srgb, var(--ac), transparent 60%); }
+.sync { margin: 0 22px 6px; padding: 14px 16px; border-radius: 14px; background: rgba(255,255,255,.05); border: 1px solid var(--h-hair); }
+.sync-top { display: flex; align-items: center; justify-content: space-between; gap: 14px; flex-wrap: wrap; }
+.sync-title { font-size: 13px; font-weight: 700; color: var(--h-fg); }
+.sync-sub { font-size: 12px; color: var(--h-fg4); margin-top: 2px; }
+.stepper { display: inline-flex; align-items: center; gap: 4px; background: rgba(0,0,0,.22); border: 1px solid var(--h-hair); border-radius: 12px; padding: 3px; }
+.stepper button { width: 34px; height: 34px; border-radius: 9px; border: 0; background: rgba(255,255,255,.08); color: var(--h-fg); display: grid; place-items: center; cursor: pointer; }
+.stepper button:hover { background: rgba(255,255,255,.14); }
+.stepper .val { min-width: 96px; text-align: center; font-family: var(--disp); font-weight: 700; font-size: 17px; color: var(--h-fg); font-variant-numeric: tabular-nums; }
+.stepper .val small { display: block; font-family: var(--sans); font-size: 10px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; color: var(--ac); }
+.sync-foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 10px; font-size: 12px; color: var(--h-fg4); font-variant-numeric: tabular-nums; }
+.linkbtn { background: none; border: 0; color: var(--ac); font: inherit; font-weight: 600; cursor: pointer; padding: 0; }
+.via { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; color: var(--h-fg3); }
 .toggle { all: unset; box-sizing: border-box; width: 100%; padding: 16px 22px; display: flex; justify-content: space-between; align-items: center; cursor: pointer; }
 .toggle-label { display: inline-flex; align-items: center; gap: 9px; font-family: var(--disp); font-weight: 700; font-size: 15px; color: var(--h-fg); }
 .caret { color: var(--h-fg3); transition: transform .2s; }

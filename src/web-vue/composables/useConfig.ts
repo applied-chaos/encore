@@ -13,6 +13,7 @@ type SaveStatus = "idle" | "saving" | "saved" | "error";
 const SECRET_FIELDS: [string, string][] = [
   ["soloist", "apiKey"], ["proxy", "token"], ["webhooks", "secret"],
   ["relay", "authorization"], ["relay", "appSecret"], ["web", "password"],
+  ["audio.icecast", "password"],
 ];
 
 async function api(path: string, opts?: RequestInit) {
@@ -80,7 +81,8 @@ function replace(target: Config, next: Config) {
 function deriveSecrets(cfg: Config) {
   for (const k of Object.keys(secretSet)) delete secretSet[k];
   for (const [section, key] of SECRET_FIELDS) {
-    secretSet[`${section}.${key}`] = cfg[section]?.[key] === true;
+    const sect = section.split(".").reduce((o: any, k) => o?.[k], cfg);
+    secretSet[`${section}.${key}`] = sect?.[key] === true;
   }
 }
 

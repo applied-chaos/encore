@@ -2,9 +2,9 @@ import { readFileSync } from "node:fs";
 import { resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { ConfigError, MIN_PASSWORD_LENGTH, applyApiConfig, configSummary, hashPassword, isPasswordHashed, maskConfig, saveConfig, verifyPassword, type Config } from "./config.js";
+import { ConfigError, MIN_PASSWORD_LENGTH, applyApiConfig, configSummary, hashPassword, icecastListenUrl, isPasswordHashed, maskConfig, saveConfig, verifyPassword, type Config } from "./config.js";
 import type { RelayStatus } from "./relay.js";
-import type { ExternalSnapcastStatus } from "./wire-contract.js";
+import type { ExternalSnapcastStatus, IcecastStatus, ListenIcecast } from "./wire-contract.js";
 import type { SoloistControl } from "./supervisor.js";
 import { getSinkCache, refreshSinkCache, reconcileOutputs, listStandaloneSinks, listPipewireSinks } from "./pipewire.js";
 import type { PwSink } from "./wire-contract.js";
@@ -46,6 +46,7 @@ const REVEALABLE = new Map<string, (cfg: Config) => string>([
   ["proxy.token", (cfg) => cfg.proxy.token],
   ["relay.authorization", (cfg) => cfg.relay.authorization],
   ["relay.appSecret", (cfg) => cfg.relay.appSecret],
+  ["audio.icecast.password", (cfg) => cfg.audio.icecast.password],
 ]);
 
 const CONTENT_TYPES: Record<string, string> = {
@@ -107,8 +108,27 @@ function serveOverlay(res: ServerResponse, cfg: Config): void {
 // Embeds the Read-only Token for the Listener page's observe-only socket and the
 // display name, so the wordmark renders correctly on first paint.
 export function listenBootstrap(cfg: Config): string {
-  const payload = JSON.stringify({ token: cfg.proxy.readonlyToken, displayName: cfg.listenerDisplayName, accent: cfg.listenerAccent }).replace(/</g, "\\u003c");
+  const payload = JSON.stringify({ token: cfg.proxy.readonlyToken, displayName: cfg.listenerDisplayName, accent: cfg.listenerAccent, source: cfg.listenerSource, icecastUrl: listenerIcecastUrl(cfg) }).replace(/</g, "\\u003c");
   return `<script>window.__SOLOIST_LISTEN__=${payload};</script>`;
+}
+
+// The mount the Listener plays, or "" when it plays Snapcast or Icecast isn't set up.
+function listenerIcecastUrl(cfg: Config): string {
+  const i = cfg.audio.icecast;
+  return cfg.listenerSource === "icecast" && i.enabled ? icecastListenUrl(i) : "";
+}
+
+// Tells the sign-in page whether to offer the public Listener to guests.
+function serveLogin(res: ServerResponse, cfg: Config): void {
+  let html: string;
+  try {
+    html = readFileSync(resolve(WEB_ROOT, "login.html"), "utf8");
+  } catch {
+    res.writeHead(404).end("Not found\n");
+    return;
+  }
+  html = html.replace("<!--__LOGIN_BOOTSTRAP__-->", () => `<script>window.__ENCORE_LOGIN__=${JSON.stringify({ listener: cfg.listener })};</script>`);
+  res.writeHead(200, { "content-type": CONTENT_TYPES.html }).end(html);
 }
 
 function serveListen(res: ServerResponse, cfg: Config): void {
@@ -398,6 +418,7 @@ export function handleWebRequest(
   relayStatus?: RelayStatus,
   onLogout?: (req: IncomingMessage) => void,
   externalSnapcastStatus?: () => ExternalSnapcastStatus,
+  icecastStatus?: () => IcecastStatus,
 ): boolean {
   const url = new URL(req.url ?? "/", "http://localhost");
   const path = url.pathname;
@@ -428,6 +449,21 @@ export function handleWebRequest(
   // Open (unauthenticated): the overlay embeds the Read-only Token server-side.
   if (path === "/overlay" && method === "GET") {
     serveOverlay(res, cfg);
+    return true;
+  }
+
+  // Open like /listen: the mount URL is public anyway, and the lag is all the Listener needs.
+  if (path === "/api/listen/icecast" && method === "GET") {
+    if (!cfg.listener) return false;
+    const body: ListenIcecast = { url: listenerIcecastUrl(cfg), lagMs: icecastStatus?.().lagMs ?? null };
+    json(res, 200, body);
+    return true;
+  }
+
+  if (path === "/api/icecast" && method === "GET") {
+    if (apiAuthed(req, res, cfg)) {
+      json(res, 200, icecastStatus?.() ?? { enabled: false, capturing: false, connected: false, listeners: null, lagMs: null, lagAt: null, lastError: null });
+    }
     return true;
   }
 
@@ -532,7 +568,7 @@ export function handleWebRequest(
 
   if (path === "/login" && method === "GET") {
     if (sessionUser(req, cfg)) return redirect(res, "/"), true;
-    serveAsset(res, "/login.html");
+    serveLogin(res, cfg);
     return true;
   }
 

@@ -1,0 +1,230 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Encore — Icecast output mockup</title>
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Instrument+Sans:wght@400;500;600&display=swap" rel="stylesheet" />
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@phosphor-icons/web@2.1.1/src/fill/style.css" />
+<style>
+:root {
+  --bg: #edece8; --card: #ffffff; --sub: #fbfbf9; --line: #e9e9e5; --line2: #dcdcd7;
+  --txt: #1b1b1a; --dim: #6d6d68; --faint: #78776f;
+  --ind: #0d9488; --ind-h: #0f766e; --ind-s: #e2f5f1; --link: #0f766e;
+  --ok: #16a34a; --ok-s: #eafaf0; --bad: #dc2626; --bad-s: #fdeaea;
+  --warn: #b45309; --warn-h: #92400e; --warn-s: #fdf3e7;
+  --on-ind: #fff; --on-warn: #fff;
+  --sans: 'Instrument Sans', system-ui, sans-serif;
+  --disp: 'Space Grotesk', system-ui, sans-serif;
+  --sh: 0 1px 2px rgba(20, 20, 20, .05);
+}
+:root[data-theme="dark"] {
+  --bg: #0b0f16; --card: #161e2b; --sub: #10161f; --line: #273241; --line2: #37455a;
+  --txt: #eef2f8; --dim: #a8b6c8; --faint: #8695a8;
+  --ind: #2dd4bf; --ind-h: #5eead4; --ind-s: rgba(45, 212, 191, .18); --link: #5eead4;
+  --ok: #4ade80; --ok-s: rgba(74, 222, 128, .14); --bad: #fb7185; --bad-s: rgba(251, 113, 133, .15);
+  --warn: #fbbf24; --warn-h: #f59e0b; --warn-s: rgba(251, 191, 36, .14);
+  --on-ind: #06231f; --on-warn: #2a1a02;
+  --sh: 0 1px 2px rgba(0, 0, 0, .5);
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--txt); font-family: var(--sans); -webkit-font-smoothing: antialiased;
+  background-image: radial-gradient(760px 420px at 8% -6%, rgba(13,148,136,.14), transparent 60%), radial-gradient(720px 460px at 96% 4%, rgba(6,182,212,.10), transparent 60%); }
+:root[data-theme="dark"] body { background-image: radial-gradient(920px 540px at 4% -10%, rgba(34,211,238,.16), transparent 62%), radial-gradient(820px 560px at 100% 0%, rgba(56,189,248,.13), transparent 60%); }
+.flabel { font-size: 11px; font-weight: 600; letter-spacing: .07em; text-transform: uppercase; color: var(--dim); margin-bottom: 6px; display: block; }
+.card { background: var(--card); border: 1px solid var(--line); border-radius: 16px; box-shadow: var(--sh); }
+:root[data-theme="dark"] .card { background: linear-gradient(180deg, rgba(148,163,184,.13), rgba(148,163,184,.06)), rgba(22,30,43,.72); border-color: rgba(255,255,255,.12); }
+.btn { font-family: var(--sans); font-size: 13px; font-weight: 600; color: var(--txt); background: var(--card); border: 1px solid var(--line2); border-radius: 10px; padding: 9px 14px; cursor: pointer; display: inline-flex; align-items: center; gap: 7px; white-space: nowrap; }
+.btn.sm { padding: 6px 10px; font-size: 12px; }
+.pill { font-size: 12px; font-weight: 600; padding: 3px 10px; border-radius: 20px; display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.pill::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
+.pill.ok { background: var(--ok-s); color: var(--ok); }
+.pill.warn { background: var(--warn-s); color: var(--warn); }
+.pill.bad { background: var(--bad-s); color: var(--bad); }
+.sw { width: 38px; height: 22px; border-radius: 20px; position: relative; flex: 0 0 auto; border: none; padding: 0; cursor: pointer; }
+.sw i { position: absolute; top: 2px; width: 18px; height: 18px; border-radius: 50%; background: #fff; box-shadow: 0 1px 2px rgba(0,0,0,.2); }
+.sw.on { background: var(--ind); } .sw.on i { right: 2px; }
+.sw.off { background: #d7d7d1; } .sw.off i { left: 2px; }
+:root[data-theme="dark"] .sw.off { background: rgba(255,255,255,.16); }
+.field { background: var(--sub); border: 1px solid var(--line2); border-radius: 10px; padding: 10px 12px; font-size: 14px; color: var(--txt); font-family: var(--sans); width: 100%; }
+.field.ro { background: #f1f1ee; color: var(--dim); }
+:root[data-theme="dark"] .field.ro { background: rgba(255,255,255,.05); }
+.mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12.5px; }
+
+/* scaffolding */
+.chrome { position: sticky; top: 0; z-index: 60; display: flex; flex-wrap: wrap; gap: 10px 22px; align-items: center; padding: 11px 20px; background: rgba(10,14,20,.9); color: #dbe4ef; font-size: 12.5px; }
+.chrome b { font-family: var(--disp); color: #fff; font-size: 14px; }
+.grp { display: flex; align-items: center; gap: 7px; }
+.grp > span { color: #8695a8; font-weight: 600; text-transform: uppercase; letter-spacing: .08em; font-size: 11px; }
+.seg2 { display: inline-flex; background: rgba(255,255,255,.07); border: 1px solid rgba(255,255,255,.12); border-radius: 9px; padding: 2px; }
+.seg2 button { font: inherit; font-weight: 600; font-size: 12px; color: #aab6c6; background: none; border: 0; border-radius: 7px; padding: 5px 10px; cursor: pointer; }
+.seg2 button.on { background: #2dd4bf; color: #06231f; }
+
+.wrap { max-width: 760px; margin: 0 auto; padding: 28px 22px 60px; }
+.sect { padding: 22px; margin-bottom: 18px; }
+.sect-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 14px; margin-bottom: 16px; }
+.sect-title { font-family: var(--disp); font-size: 16px; font-weight: 700; letter-spacing: -.01em; }
+.sect-sub { font-size: 12.5px; color: var(--dim); margin-top: 2px; }
+.stamp { font-size: 12px; color: var(--faint); }
+
+/* Audio Outputs rows (from Audio.vue) */
+.list { display: flex; flex-direction: column; gap: 10px; }
+.out { border: 1px solid var(--line); border-radius: 12px; background: var(--sub); overflow: hidden; }
+.out.on { border-color: var(--ind); background: var(--ind-s); }
+.out-head { display: flex; align-items: center; gap: 14px; padding: 12px 14px; }
+.tile { width: 38px; height: 38px; border-radius: 9px; flex: 0 0 auto; display: flex; align-items: center; justify-content: center; background: var(--line); color: var(--faint); font-size: 19px; }
+.out.on .tile { background: var(--ind); color: var(--on-ind); }
+.meta { flex: 1; min-width: 0; }
+.name { font-size: 14px; font-weight: 600; color: var(--dim); }
+.out.on .name { color: var(--txt); }
+.kind { font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--faint); margin-top: 2px; }
+.sub { padding: 12px 14px; border-top: 1px solid var(--line); }
+.out.on .sub { border-top-color: rgba(13,148,136,.22); }
+
+/* Icecast panel — new */
+.ice-status { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.ice-err { font-size: 12px; color: var(--bad); margin-top: 6px; }
+.grid { display: grid; grid-template-columns: 1fr 120px; gap: 14px 16px; }
+.grid3 { display: grid; grid-template-columns: 1fr 1fr; gap: 14px 16px; }
+.full { grid-column: 1 / -1; }
+.group { margin-top: 16px; }
+.group-title { font-size: 12px; font-weight: 600; color: var(--txt); margin-bottom: 10px; display: flex; align-items: center; gap: 7px; }
+.group-title i { color: var(--faint); font-size: 15px; }
+.secret { display: flex; gap: 8px; }
+.secret .field { flex: 1; }
+.eye { width: 40px; border-radius: 10px; border: 1px solid var(--line2); background: var(--card); color: var(--dim); display: grid; place-items: center; font-size: 16px; }
+.inline { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+.inline-sub { font-size: 12px; color: var(--dim); margin-top: 2px; }
+.urlrow { display: flex; gap: 8px; }
+.urlrow .field { flex: 1; }
+.dev-hint { font-size: 11.5px; color: var(--faint); margin-top: 5px; }
+.hint { display: flex; gap: 10px; align-items: flex-start; font-size: 12.5px; line-height: 1.5; border-radius: 10px; padding: 10px 12px; background: var(--sub); border: 1px solid var(--line); color: var(--dim); }
+.hint b { color: var(--txt); }
+.hint i { margin-top: 2px; }
+.annot { font-size: 12px; color: var(--faint); border-left: 3px solid var(--ind); padding: 4px 10px; margin: 26px 0 8px; }
+.annot b { color: var(--txt); }
+
+@media (max-width: 600px) { .grid, .grid3 { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<div class="chrome">
+  <b>Icecast output</b>
+  <div class="grp"><span>State</span><div class="seg2" id="state">
+    <button data-v="off">Off</button><button data-v="connecting">Connecting</button><button data-v="live" class="on">Live</button><button data-v="error">Auth failed</button>
+  </div></div>
+  <div class="grp"><span>Theme</span><div class="seg2" id="theme"><button data-v="light" class="on">Light</button><button data-v="dark">Dark</button></div></div>
+</div>
+
+<div class="wrap">
+  <form class="card sect">
+    <div class="sect-head">
+      <div>
+        <div class="sect-title">Audio Outputs</div>
+        <div class="sect-sub">Route Soloist's stream to Snapcast, Icecast or a hardware sink.</div>
+      </div>
+      <div style="display:flex;gap:12px;align-items:center"><span class="stamp">Updated 14:02:11</span><button type="button" class="btn">Refresh sinks</button></div>
+    </div>
+
+    <div class="list">
+      <div class="out on">
+        <div class="out-head"><div class="tile"><i class="ph-fill ph-broadcast"></i></div>
+          <div class="meta"><div class="name">Snapcast</div><div class="kind">Snapcast stream</div></div>
+          <button type="button" class="sw on"><i></i></button></div>
+        <div class="sub"><label class="flabel">Stream name</label><input class="field" style="max-width:360px" value="Spotify" /></div>
+      </div>
+
+      <!-- NEW: Icecast row -->
+      <div class="out" id="ice">
+        <div class="out-head"><div class="tile"><i class="ph-fill ph-radio"></i></div>
+          <div class="meta"><div class="name">Icecast</div><div class="kind" id="ice-kind">Icecast stream · external server</div></div>
+          <span class="pill ok" data-show="live">Live · 3 listeners</span>
+          <span class="pill warn" data-show="connecting">Connecting…</span>
+          <span class="pill bad" data-show="error">Not connected</span>
+          <button type="button" class="sw off" id="ice-sw"><i></i></button></div>
+
+        <div class="sub" data-show="on">
+          <div class="ice-err" data-show="error" style="margin:0 0 12px">
+            <b>401 Unauthorized</b> from radio.example.net:8000 — check the source password. Retrying in 30s.
+          </div>
+
+          <div class="group-title" style="margin-top:0"><i class="ph-fill ph-plugs-connected"></i>Server</div>
+          <div class="grid">
+            <div><label class="flabel">Server host</label><input class="field" value="radio.example.net" placeholder="icecast.example.lan" /></div>
+            <div><label class="flabel">Port</label><input class="field" type="number" value="8000" /></div>
+            <div><label class="flabel">Mount point</label><input class="field mono" value="/soloist" /></div>
+            <div style="display:flex;align-items:flex-end;padding-bottom:10px"><label style="display:flex;gap:8px;align-items:center;font-size:13px;font-weight:600"><input type="checkbox" checked /> TLS</label></div>
+            <div><label class="flabel">Source username</label><input class="field" value="source" /></div>
+            <div></div>
+            <div class="full"><label class="flabel">Source password</label>
+              <div class="secret"><input class="field" type="password" value="hackme-hackme" /><button type="button" class="eye"><i class="ph-fill ph-eye"></i></button></div></div>
+          </div>
+
+          <div class="group">
+            <div class="group-title"><i class="ph-fill ph-waveform"></i>Encoding</div>
+            <div class="grid3">
+              <div><label class="flabel">Format</label>
+                <select class="field"><option>MP3</option><option>Ogg Opus</option><option>Ogg Vorbis</option><option>AAC</option></select></div>
+              <div><label class="flabel">Bitrate</label>
+                <select class="field"><option>96 kbps</option><option>128 kbps</option><option selected>192 kbps</option><option>256 kbps</option><option>320 kbps</option></select></div>
+            </div>
+            <div class="dev-hint">Encoded from Soloist's 48 kHz stereo stream. Higher bitrates cost the server more upload bandwidth per listener.</div>
+          </div>
+
+          <div class="group">
+            <div class="group-title"><i class="ph-fill ph-identification-card"></i>Stream details</div>
+            <div class="grid3">
+              <div><label class="flabel">Name</label><input class="field" value="Soloist" /></div>
+              <div><label class="flabel">Genre</label><input class="field" placeholder="Various" /></div>
+              <div class="full"><label class="flabel">Description</label><input class="field" placeholder="What's playing at the party" /></div>
+            </div>
+            <div class="inline" style="margin-top:14px">
+              <div><div style="font-size:13px;font-weight:600">Send track titles</div><div class="inline-sub">Update the stream's now-playing metadata on every track change.</div></div>
+              <button type="button" class="sw on"><i></i></button>
+            </div>
+            <div class="inline" style="margin-top:12px">
+              <div><div style="font-size:13px;font-weight:600">List in public directory</div><div class="inline-sub">Ask the server to advertise this stream on its YP directory.</div></div>
+              <button type="button" class="sw off"><i></i></button>
+            </div>
+          </div>
+
+          <div class="group">
+            <label class="flabel">Listen URL</label>
+            <div class="urlrow"><input class="field ro mono" readonly value="https://radio.example.net:8000/soloist" /><button type="button" class="btn sm"><i class="ph-fill ph-copy"></i>Copy</button></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="out on">
+        <div class="out-head"><div class="tile"><i class="ph-fill ph-speaker-hifi"></i></div>
+          <div class="meta"><div class="name">Built-in Audio Analog Stereo</div><div class="kind">Hardware sink</div></div>
+          <button type="button" class="sw on"><i></i></button></div>
+        <div class="sub"><label class="flabel">Delay (ms)</label><input class="field" type="number" style="width:160px" value="0" /></div>
+      </div>
+    </div>
+  </form>
+
+  <div class="annot"><b>Design notes.</b> Icecast is a fixed synthetic row (like Snapcast), always listed second. Soloist is a <b>source client only</b> — it pushes to an operator-run Icecast server; nothing is bundled. Status pill sits left of the toggle so it's visible collapsed. No Delay field: Icecast listeners are seconds behind regardless. Applies live on save.</div>
+</div>
+
+<script>
+const ice = document.getElementById('ice'), sw = document.getElementById('ice-sw');
+function setState(s) {
+  document.querySelectorAll('#state button').forEach(b => b.classList.toggle('on', b.dataset.v === s));
+  const on = s !== 'off';
+  ice.classList.toggle('on', on); sw.className = 'sw ' + (on ? 'on' : 'off');
+  ice.querySelectorAll('[data-show]').forEach(el => {
+    const v = el.dataset.show;
+    el.style.display = (v === 'on' ? on : v === s) ? '' : 'none';
+  });
+}
+document.querySelectorAll('#state button').forEach(b => b.onclick = () => setState(b.dataset.v));
+sw.onclick = () => setState(ice.classList.contains('on') ? 'off' : 'live');
+document.querySelectorAll('#theme button').forEach(b => b.onclick = () => {
+  document.documentElement.dataset.theme = b.dataset.v;
+  document.querySelectorAll('#theme button').forEach(x => x.classList.toggle('on', x === b));
+});
+setState('live');
+</script>
+</body>
+</html>

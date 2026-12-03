@@ -24,3 +24,5 @@ Open a mockup straight from disk in a browser; it needs no build.
 | File | Surface | Issue |
 | --- | --- | --- |
 | [`bluetooth-mockup.html`](bluetooth-mockup.html) | Bluetooth section: a card below Audio Outputs (Docker) and a block below the PipeWire output-device dropdown on Settings › Soloist (standalone) | #120 |
+| [`icecast-output-mockup.html`](icecast-output-mockup.html) | Icecast row in Audio Outputs: push to an external Icecast server (host, port, mount, source credentials, encoding, stream details) | — |
+| [`listener-source-mockup.html`](listener-source-mockup.html) | Settings › Listener audio source (Snapcast or Icecast) and the /listen lyrics-timing control for Icecast | — |

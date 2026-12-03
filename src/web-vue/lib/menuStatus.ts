@@ -1,4 +1,4 @@
-import type { RelayStatus } from "../../wire-contract";
+import type { IcecastStatus, RelayStatus } from "../../wire-contract";
 
 export type BadgeLevel = "green" | "amber" | "red";
 
@@ -36,6 +36,17 @@ export function relayLevel(r: RelayStatus | null, appLive: boolean): BadgeLevel 
   return appLive && relayDegraded(r) ? "amber" : "green";
 }
 
+export function icecastLevel(i: IcecastStatus | null, appLive: boolean): BadgeLevel {
+  return appLive && i?.enabled && !i.connected ? "amber" : "green";
+}
+
+export function icecastText(i: IcecastStatus | null, appLive: boolean): string {
+  if (!appLive || !i) return "—";
+  if (!i.enabled) return "Off";
+  if (i.connected) return i.listeners === null ? "Live" : `Live · ${i.listeners}`;
+  return i.lastError ? "Not connected" : "Connecting…";
+}
+
 export function webhookLevel(webhookOk: boolean | null, appLive: boolean): BadgeLevel {
   return appLive && webhookOk === false ? "amber" : "green";
 }
@@ -61,6 +72,7 @@ export interface BadgeInput {
   soloist: SoloistStatus | null;
   relay: RelayStatus | null;
   webhookOk: boolean | null;
+  icecast?: IcecastStatus | null;
 }
 
 export function badgeLevel(i: BadgeInput): BadgeLevel {
@@ -68,5 +80,6 @@ export function badgeLevel(i: BadgeInput): BadgeLevel {
     soloistLevel(i.soloist, i.appLive, i.dataConnected),
     relayLevel(i.relay, i.appLive),
     webhookLevel(i.webhookOk, i.appLive),
+    icecastLevel(i.icecast ?? null, i.appLive),
   ]);
 }

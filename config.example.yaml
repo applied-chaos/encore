@@ -68,6 +68,7 @@ snapcast:
   listener: false                 # serve the public, unauthenticated listen-only page at /listen
   listener_display_name: ""       # title on the listener page; blank shows "Encore"
   listener_accent: ""             # listener accent colour as #rrggbb; blank is Encore teal
+  listener_source: snapcast       # what the listener page plays: snapcast | icecast (needs audio.icecast)
 
 # Audio Outputs (Docker-only). Soloist's audio is fanned out to these. `outputs`
 # lists enabled hardware sinks by PipeWire node.name; `snapcast` toggles the
@@ -84,6 +85,22 @@ audio:
     mode: "off"                   # off | push | pull
     host: ""                      # push only
     port: 4953
+  # Push Soloist's audio to an Icecast server you run (Encore is only a source client).
+  icecast:
+    enabled: false
+    host: ""                      # e.g. radio.example.net
+    port: 8000
+    tls: false
+    mount: /soloist
+    username: source
+    password: ""                  # the server's source password
+    format: mp3                   # mp3 | aac | opus | vorbis
+    bitrate: 192                  # kbps: 96 | 128 | 160 | 192 | 256 | 320
+    name: ""
+    genre: ""
+    description: ""
+    send_titles: true             # now-playing updates (mp3 and aac only)
+    public: false                 # ask the server to list the stream in its directory
 
 # Lyrics Overlay styling. The Proxy embeds this into the served overlay page; edit
 # here or in the web interface (Overlay section) with a live preview.

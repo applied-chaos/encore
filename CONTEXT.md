@@ -86,6 +86,18 @@ is linked from `soloist-sink:monitor` like any output. Its raw PCM (48000:16:2) 
 external server to *pull* (`mode=client`). See ADR-0024.
 _Avoid_: remote Snapserver (ambiguous with LAN clients), relay (the WebSocket bridge).
 
+**Icecast Output** (Docker only):
+An Audio Output that streams Soloist's audio to an operator-run Icecast server; Encore is only
+the source client and never runs Icecast. A `pw-record` capture node (`soloist-icecast`) feeds
+an `ffmpeg` encoder whose output the Proxy sends as a source `PUT` to the mount. See ADR-0035.
+_Avoid_: Icecast server (that is the operator's), relay (the WebSocket bridge).
+
+**Listener Source**:
+What the Listener plays: the bundled Snapcast stream or the Icecast Output's mount. With
+Icecast, lyrics are delayed by the **Stream Lag** (measured by the Proxy from the server's
+burst-on-connect backlog) plus the browser's own buffering, and the guest can nudge it.
+_Avoid_: output (that is server-side).
+
 **Bluetooth Device**:
 A Bluetooth speaker (audio output only — no headsets, no phones as a source) known to the
 host's Bluetooth stack. The host owns the adapter and remembers every pairing; Encore only

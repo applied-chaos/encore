@@ -20,8 +20,8 @@ creates it from the commented example on first start.
 | `autoplay` | Start playing on login | [Autoplay](/features/autoplay) |
 | `webhooks` | Outbound HTTP events | [Webhooks](/advanced/webhooks) |
 | `relay` | Outbound WebSocket bridge | [Relay](/advanced/relay) |
-| `snapcast` | Stream name, Snapweb, `server_config` template, Listener page, display name and accent | [Snapcast](/audio/snapcast), [Listener](/features/listener) |
-| `audio` | Outputs, per-output delays, Snapcast output, external Snapcast | [Outputs](/audio/outputs), [Sending](/audio/sending) |
+| `snapcast` | Stream name, Snapweb, `server_config` template, Listener page, its audio source, display name and accent | [Snapcast](/audio/snapcast), [Listener](/features/listener) |
+| `audio` | Outputs, per-output delays, Snapcast output, external Snapcast, Icecast | [Outputs](/audio/outputs), [Sending](/audio/sending), [Icecast](/audio/icecast) |
 | `overlay` | Lyrics overlay styling | [Lyrics](/features/lyrics) |
 
 The fully commented example is
