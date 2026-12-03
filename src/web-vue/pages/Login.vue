@@ -1,6 +1,9 @@
 <script setup lang="ts">
 import { onMounted, ref } from "vue";
 import AuthShell from "../components/AuthShell.vue";
+import { PhHeadphones } from "@phosphor-icons/vue";
+
+const listener = (window as unknown as { __ENCORE_LOGIN__?: { listener?: boolean } }).__ENCORE_LOGIN__?.listener === true;
 // Native form POST to /login — the server owns the 302 redirect and sets ?error=1 on a
 // bad credential, which we surface as the banner.
 const showError = ref(false);
@@ -26,5 +29,12 @@ onMounted(() => {
       </div>
       <button class="btn pri wide" type="submit">Sign in</button>
     </form>
+    <a v-if="listener" class="listen" href="/listen"><PhHeadphones :size="16" weight="fill" />Listen without signing in</a>
   </AuthShell>
 </template>
+
+<style scoped>
+.listen { display: flex; align-items: center; justify-content: center; gap: 7px; margin-top: 18px; font-size: 13px; font-weight: 600; color: var(--link); }
+.listen:hover { color: var(--ind-h); }
+.listen:focus-visible { outline: 2px solid var(--ind); outline-offset: 3px; border-radius: 6px; }
+</style>

@@ -1,0 +1,20 @@
+{
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "overused-font",
+        "value": "space grotesk",
+        "createdAt": "2026-11-27T00:07:42.133Z",
+        "reason": "DESIGN.md mandates Space Grotesk as the display face; mockup must lift it verbatim"
+      },
+      {
+        "rule": "overused-font",
+        "value": "instrument sans",
+        "createdAt": "2026-11-27T00:07:42.137Z",
+        "reason": "DESIGN.md mandates Instrument Sans as the body face; mockup must lift it verbatim"
+      }
+    ]
+  }
+}

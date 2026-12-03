@@ -95,12 +95,38 @@ export interface ExternalSnapcastConfig {
   port: number;
 }
 
+export const ICECAST_FORMATS = ["mp3", "aac", "opus", "vorbis"] as const;
+export const ICECAST_BITRATES = [96, 128, 160, 192, 256, 320] as const;
+export const DEFAULT_ICECAST_PORT = 8000;
+export const DEFAULT_ICECAST_BITRATE = 192;
+
+// Soloist is only ever a source client: it pushes to an operator-run Icecast server (ADR-0035).
+export interface IcecastConfig {
+  enabled: boolean;
+  host: string;
+  port: number;
+  tls: boolean;
+  mount: string;       // always starts with "/"
+  username: string;
+  password: string;
+  format: (typeof ICECAST_FORMATS)[number];
+  bitrate: number;     // kbps, one of ICECAST_BITRATES
+  name: string;
+  genre: string;
+  description: string;
+  sendTitles: boolean; // push now-playing to /admin/metadata (non-Ogg formats only)
+  public: boolean;     // ice-public: ask the server to list the stream on its YP directory
+}
+
 export interface AudioConfig {
   outputs: string[];
   snapcast: boolean;
   outputDelays: Record<string, number>; // node.name -> ms, hardware sinks only; 0/absent = none
   externalSnapcast: ExternalSnapcastConfig;
+  icecast: IcecastConfig;
 }
+
+export const LISTENER_SOURCES = ["snapcast", "icecast"] as const;
 
 export const OVERLAY_MOTIONS = ["slide", "crossfade", "pop", "instant"] as const;
 export const OVERLAY_EFFECTS = ["none", "glow", "shimmer", "rainbow", "sparkles", "wipe", "neon", "glitch", "pulse"] as const;
@@ -139,6 +165,7 @@ export interface Config {
   listener: boolean;             // serve the public listen-only /listen page (the Listener)
   listenerDisplayName: string;   // Listener wordmark; blank shows "Encore"
   listenerAccent: string;        // Listener accent as #rrggbb; blank is brand teal
+  listenerSource: (typeof LISTENER_SOURCES)[number]; // what the Listener plays: the bundled Snapcast or the Icecast mount
   snapweb: boolean;              // Docker only: serve the Snapweb UI ([http] enabled in snapserver.conf)
   snapcastServerConfig: string; // Docker only: snapserver.conf template ({{stream}}, {{snapweb}} placeholders)
   autoplay: boolean;
@@ -258,6 +285,7 @@ export const APPLY_STRATEGY = {
   listener: "restart-snapcast",
   listenerDisplayName: "live",
   listenerAccent: "live",
+  listenerSource: "live",
   snapweb: "restart-snapcast",
   snapcastServerConfig: "restart-snapcast",
   autoplay: "live",
@@ -285,6 +313,7 @@ export const APPLY_STRATEGY = {
     snapcast: "callback",
     outputDelays: "callback",
     externalSnapcast: "callback",
+    icecast: "callback",
   } satisfies Record<keyof AudioConfig, ApplyStrategy>,
   // Every overlay field is callback: a save broadcasts overlay_config so open overlays
   // restyle without a reload (new page loads read the values live). Spelled out rather
@@ -389,6 +418,7 @@ function parseConfig(raw: unknown): Config {
     listener: coerceBool(snapcast.listener, false),
     listenerDisplayName: String(snapcast.listener_display_name ?? "").trim(),
     listenerAccent: normalizeHexColor(snapcast.listener_accent),
+    listenerSource: snapcast.listener_source === "icecast" ? "icecast" : "snapcast",
     snapweb: coerceBool(snapcast.snapweb, true),
     snapcastServerConfig: String(snapcast.server_config ?? "") || DEFAULT_SNAPSERVER_CONFIG,
     autoplay: coerceBool(d.autoplay, false),
@@ -416,6 +446,7 @@ function parseConfig(raw: unknown): Config {
       snapcast: coerceBool(audio.snapcast, true),
       outputDelays,
       externalSnapcast: parseExternalSnapcast(audio.external_snapcast ?? {}),
+      icecast: parseIcecast(audio.icecast ?? {}),
     },
     overlay: parseOverlay(overlay),
   };
@@ -429,6 +460,37 @@ function parseExternalSnapcast(raw: Record<string, unknown>): ExternalSnapcastCo
     host: String(raw.host ?? "").trim(),
     port: port >= 1 && port <= 65535 ? port : DEFAULT_EXTERNAL_SNAPCAST_PORT,
   };
+}
+
+function parseIcecast(raw: Record<string, unknown>): IcecastConfig {
+  const port = coerceInt(raw.port, DEFAULT_ICECAST_PORT);
+  const format = String(raw.format ?? "mp3").trim();
+  const bitrate = coerceInt(raw.bitrate, DEFAULT_ICECAST_BITRATE);
+  const mount = String(raw.mount ?? "").trim().replace(/^\/+/, "");
+  return {
+    enabled: coerceBool(raw.enabled, false),
+    host: String(raw.host ?? "").trim(),
+    port: port >= 1 && port <= 65535 ? port : DEFAULT_ICECAST_PORT,
+    tls: coerceBool(raw.tls, false),
+    mount: `/${mount || "soloist"}`,
+    username: String(raw.username ?? "").trim() || "source",
+    password: String(raw.password ?? ""),
+    format: (ICECAST_FORMATS as readonly string[]).includes(format) ? (format as IcecastConfig["format"]) : "mp3",
+    bitrate: (ICECAST_BITRATES as readonly number[]).includes(bitrate) ? bitrate : DEFAULT_ICECAST_BITRATE,
+    name: String(raw.name ?? "").trim(),
+    genre: String(raw.genre ?? "").trim(),
+    description: String(raw.description ?? "").trim(),
+    sendTitles: coerceBool(raw.send_titles, true),
+    public: coerceBool(raw.public, false),
+  };
+}
+
+// The URL listeners play, e.g. https://radio.example.net/soloist. Empty without a host.
+export function icecastListenUrl(i: IcecastConfig): string {
+  if (!i.host) return "";
+  const def = i.tls ? 443 : 80;
+  const host = i.host.includes(":") && !i.host.startsWith("[") ? `[${i.host}]` : i.host;
+  return `${i.tls ? "https" : "http"}://${host}${i.port === def ? "" : `:${i.port}`}${i.mount}`;
 }
 
 export function defaultConfig(): Config {
@@ -478,7 +540,7 @@ function configToRaw(c: Config): Record<string, unknown> {
       readonly_token: c.proxy.readonlyToken,
     },
     soloist_ws: c.soloistWs,
-    snapcast: { stream_name: c.streamName, snapweb: c.snapweb, listener: c.listener, listener_display_name: c.listenerDisplayName, listener_accent: c.listenerAccent, server_config: c.snapcastServerConfig },
+    snapcast: { stream_name: c.streamName, snapweb: c.snapweb, listener: c.listener, listener_display_name: c.listenerDisplayName, listener_accent: c.listenerAccent, listener_source: c.listenerSource, server_config: c.snapcastServerConfig },
     autoplay: c.autoplay,
     webhooks: {
       default_url: c.webhooks.defaultUrl,
@@ -504,9 +566,15 @@ function configToRaw(c: Config): Record<string, unknown> {
       snapcast: c.audio.snapcast,
       output_delays: c.audio.outputDelays,
       external_snapcast: { ...c.audio.externalSnapcast },
+      icecast: icecastToRaw(c.audio.icecast),
     },
     overlay: overlayToRaw(c.overlay),
   };
+}
+
+function icecastToRaw(i: IcecastConfig): Record<string, unknown> {
+  const { sendTitles, ...rest } = i;
+  return { ...rest, send_titles: sendTitles };
 }
 
 // Set every leaf of `obj` onto the Document via setIn, so comments and layout on
@@ -561,7 +629,13 @@ export const SECRETS: { section: string; key: string; label: string }[] = [
   { section: "relay", key: "appSecret", label: "relayAppSecret" },
   { section: "web", key: "password", label: "webPassword" },
   { section: "web", key: "sessionSecret", label: "sessionSecret" },
+  { section: "audio.icecast", key: "password", label: "icecastPassword" },
 ];
+
+// A SECRETS section may be nested ("audio.icecast").
+function sectionOf(obj: unknown, section: string): Record<string, any> {
+  return section.split(".").reduce((o: any, k) => o?.[k], obj);
+}
 
 // Secrets an empty PUT string must not clear: an empty web password reopens the
 // unauthenticated Setup Page, and the session secret / auth token are regenerated at boot.
@@ -581,13 +655,13 @@ function isSet(v: unknown): boolean {
 
 export function maskConfig(cfg: Config): Record<string, unknown> {
   const clone = structuredClone(cfg) as Record<string, any>;
-  for (const { section, key } of SECRETS) clone[section][key] = isSet((cfg as any)[section][key]);
+  for (const { section, key } of SECRETS) sectionOf(clone, section)[key] = isSet(sectionOf(cfg, section)[key]);
   return clone;
 }
 
 export function configSummary(cfg: Config): Record<string, unknown> {
   const secrets: Record<string, boolean> = {};
-  for (const { section, key, label } of SECRETS) secrets[label] = isSet((cfg as any)[section][key]);
+  for (const { section, key, label } of SECRETS) secrets[label] = isSet(sectionOf(cfg, section)[key]);
   return {
     deviceName: cfg.soloist.deviceName,
     soloistWs: cfg.soloistWs,
@@ -598,6 +672,7 @@ export function configSummary(cfg: Config): Record<string, unknown> {
     listener: cfg.listener,
     listenerDisplayName: cfg.listenerDisplayName,
     listenerAccent: cfg.listenerAccent,
+    listenerSource: cfg.listenerSource,
     secrets,
   };
 }
@@ -638,15 +713,15 @@ export function applyApiConfig(current: Config, body: unknown): Config {
     next.webhooks.urls = b.webhooks.urls;
   }
   for (const { section, key } of SECRETS) {
-    const v = b[section]?.[key];
+    const v = sectionOf(b, section)?.[key];
     if (section === "web" && key === "password" && typeof v === "string" && v !== "" && v.length < MIN_PASSWORD_LENGTH) {
       throw new ConfigError(`web.password must be at least ${MIN_PASSWORD_LENGTH} characters`);
     }
     if (typeof v === "string" && (v !== "" || !UNCLEARABLE_SECRETS.has(`${section}.${key}`))) {
       // web.password arrives as plaintext (Replace flow) — hash before it persists.
-      next[section][key] = section === "web" && key === "password" && v !== "" ? hashPassword(v) : v;
+      sectionOf(next, section)[key] = section === "web" && key === "password" && v !== "" ? hashPassword(v) : v;
     } else {
-      next[section][key] = (current as any)[section][key];
+      sectionOf(next, section)[key] = sectionOf(current, section)[key];
     }
   }
   for (const [s, k] of LOCKED_PATHS) next[s][k] = (current as any)[s][k];

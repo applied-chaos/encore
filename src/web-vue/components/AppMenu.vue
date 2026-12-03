@@ -5,7 +5,7 @@ import { PhList, PhPlayCircle, PhMicrophoneStage, PhGearSix, PhTerminal, PhBroad
 import { useTheme } from "../composables/useTheme";
 import { useAppControl } from "../composables/useAppControl";
 import { usePlayback } from "../composables/usePlayback";
-import { badgeLevel, soloistLevel, relayLevel, webhookLevel, soloistText, type BadgeLevel } from "../lib/menuStatus";
+import { badgeLevel, soloistLevel, relayLevel, webhookLevel, soloistText, icecastLevel, icecastText, type BadgeLevel } from "../lib/menuStatus";
 
 defineProps<{
   navItems: { to: string; label: string; exact?: boolean }[];
@@ -44,6 +44,7 @@ const status = computed(() => ctl.status.value);
 const soloist = computed(() => status.value?.soloist ?? null);
 const relay = computed(() => status.value?.relay ?? null);
 const webhookOk = computed(() => (status.value?.webhook ? status.value.webhook.ok : null));
+const icecast = computed(() => status.value?.icecast ?? null);
 
 const badge = computed<BadgeLevel>(() =>
   badgeLevel({
@@ -51,6 +52,7 @@ const badge = computed<BadgeLevel>(() =>
     dataConnected: dataConnected.value,
     soloist: soloist.value,
     relay: relay.value,
+    icecast: icecast.value,
     webhookOk: webhookOk.value,
   }),
 );
@@ -75,6 +77,10 @@ const relayLine = computed(() => {
   if (appLive.value && r) value = !r.enabled ? "Disabled" : r.connected ? "Connected" : "Disconnected";
   return { value, level: relayLevel(r, appLive.value) };
 });
+const icecastLine = computed(() => ({
+  value: icecastText(icecast.value, appLive.value),
+  level: icecastLevel(icecast.value, appLive.value),
+}));
 const webhookLine = computed(() => {
   const w = status.value?.webhook ?? null;
   let value = "—";
@@ -187,6 +193,11 @@ onBeforeUnmount(() => document.removeEventListener("pointerdown", onDocPointer))
           <span class="dot" :class="`lvl-${relayLine.level}`" aria-hidden="true"></span>
           <span class="k">Relay</span>
           <span class="v">{{ relayLine.value }}</span>
+        </li>
+        <li v-if="icecast" class="statusrow" :title="icecast.enabled && !icecast.connected ? icecast.lastError ?? undefined : undefined">
+          <span class="dot" :class="`lvl-${icecastLine.level}`" aria-hidden="true"></span>
+          <span class="k">Icecast</span>
+          <span class="v">{{ icecastLine.value }}</span>
         </li>
         <li class="statusrow">
           <span class="dot" :class="`lvl-${webhookLine.level}`" aria-hidden="true"></span>

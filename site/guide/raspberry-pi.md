@@ -109,7 +109,7 @@ a 64-bit OS, so they won't work. Every other Raspberry Pi is fine.
 | `/dev/snd` | Passes the board's sound cards into the container so you can [play through them](/audio/outputs). Not needed if you only use Snapcast. |
 | `cap_add: SYS_NICE`, `ulimits: rtprio` | Lets the audio threads run at realtime priority, which guards against dropouts when the board is busy. |
 | `/run/udev` | Lets the container's PipeWire discover those sound cards. Harmless if absent. |
-| `/run/dbus` | Lets Snapcast advertise itself through the board's Avahi so Snapcast clients find it automatically. Harmless if absent. |
+| `/run/dbus` | Lets Encore use the board's Bluetooth to [pair speakers](/audio/outputs#bluetooth-speakers), and lets Snapcast advertise itself through the board's Avahi so Snapcast clients find it automatically. Without it, Bluetooth is unavailable. |
 | `./config` | Holds `config.yaml`, your settings. Created on first start. |
 | `soloist-data` | Soloist's session, including your Spotify login after pairing. |
 | `soloist-cache` | The downloaded Soloist build. |

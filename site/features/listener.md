@@ -2,7 +2,8 @@
 
 The Listener is a public listen-along page for your guests. Anyone on your network can open
 it on a phone or laptop to see what's playing, what's coming up and the lyrics. Tapping
-**Stream here** plays the music in time with your speakers. Guests don't need to sign in.
+**Stream here** plays the music, in time with your speakers or from your Icecast stream.
+Guests don't need to sign in.
 
 ```
 http://<your-pi>/listen
@@ -11,8 +12,9 @@ http://<your-pi>/listen
 <img class="shot" src="/screenshots/listener.png" alt="Listener page showing the current track, the queue and synced lyrics">
 
 ::: info Docker only
-The Listener plays your [Snapcast](/audio/snapcast) stream, so it needs the Docker version
-with Snapcast turned on.
+The Listener plays your [Snapcast](/audio/snapcast) stream, or your
+[Icecast](/audio/icecast#listener-page-over-icecast) stream if you choose that as its audio
+source, so it needs the Docker version.
 :::
 
 ## What guests see
@@ -23,8 +25,8 @@ with Snapcast turned on.
 - **Lyrics.** Synced, karaoke-style lyrics from [LRCLIB](https://lrclib.net/) that follow
   the song. Guests can collapse the panel. It only appears when LRCLIB has lyrics for the
   track.
-- **Stream here.** Plays the music in their browser, synced with your Snapcast speakers,
-  with its own volume slider. **Stop** ends it.
+- **Stream here.** Plays the music in their browser, with its own volume slider. **Stop**
+  ends it. See [Audio source](#audio-source).
 - **Theme toggle.** A button in the top corner switches between light and dark.
 
 When nothing is playing, the page tells guests they'll hear music there once someone starts
@@ -44,7 +46,16 @@ banner offers to **restart Snapcast**, which briefly drops audio to Snapcast cli
 
 The same page has the **Listener link**, with a **Copy** button and a QR code. Put the QR
 code on a screen so guests can scan it. The link is also in the console's menu, under
-**Public listen**.
+**Public listen**, and on the console's login page.
+
+## Audio source
+
+**Audio source** picks what **Stream here** plays:
+
+- **Snapcast.** In step with your speakers. Guests need to be on your network.
+- **Icecast.** Your [Icecast stream](/audio/icecast), which works from anywhere but plays a
+  few seconds behind the room. Lyrics are delayed to match, and guests can fine-tune the
+  timing under **Lyrics timing**. You can only choose it while the Icecast output is on.
 
 ::: tip Open Settings from your network address
 The link and QR code use the address you opened the console with. If you're on the Pi
@@ -74,12 +85,13 @@ Guests can listen, but they can't control anything:
   can watch playback but can't skip, pause or change the queue.
 - The **Stream here** volume slider only changes that guest's own stream. It never changes
   the Spotify volume or anyone else's.
-- Everything goes through Encore's own port. The Listener doesn't open Snapcast's web port
-  (`1780`).
+- With Snapcast, everything goes through Encore's own port. The Listener doesn't open
+  Snapcast's web port (`1780`). With Icecast, guests play straight from your Icecast server.
 
-Each guest who streams shows up as a Snapcast client named after their IP address, so you
-can see and adjust them in [Snapweb](/audio/snapcast#snapweb). They drop off the list when
-they press **Stop** or close the page.
+With Snapcast, each guest who streams shows up as a Snapcast client named after their IP
+address, so you can see and adjust them in [Snapweb](/audio/snapcast#snapweb). They drop off
+the list when they press **Stop** or close the page. With Icecast, they count as listeners on
+your Icecast server instead.
 
 ## Configuration
 

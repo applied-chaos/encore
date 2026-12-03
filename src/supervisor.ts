@@ -4,7 +4,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { acquireSoloist } from "./acquire.js";
 import { soloistReady, type Config } from "./config.js";
 import { makeLog } from "./log.js";
-import { getPipewireDeviceOverride } from "./runtime.js";
+import { getPipewireDeviceOverride, isDockerMode } from "./runtime.js";
 import { deferred } from "./util.js";
 import type { SoloistState } from "./wire-contract.js";
 
@@ -36,6 +36,19 @@ export function buildArgv(cfg: Config): string[] {
   if (device) argv.push("--pipewire-device", device);
   argv.push(...cfg.soloist.extraArgs);
   return argv;
+}
+
+// node.dont-fallback stops WirePlumber re-linking the stream to the default sink when its target
+// vanishes; without node.linger, WirePlumber 0.5 destroys such a stream instead of waiting.
+const PIN_PROPS = "node.dont-fallback=true node.linger=true";
+
+export function buildEnv(cfg: Config): NodeJS.ProcessEnv {
+  const device = cfg.soloist.pipewireDevice || getPipewireDeviceOverride();
+  if (isDockerMode() || !device) return process.env;
+  const existing = process.env.PIPEWIRE_PROPS?.trim();
+  const inner = existing?.replace(/^\{/, "").replace(/\}$/, "").trim();
+  const props = inner ? `{ ${inner} ${PIN_PROPS} }` : `{ ${PIN_PROPS} }`;
+  return { ...process.env, PIPEWIRE_PROPS: props };
 }
 
 export class SoloistControl {
@@ -115,7 +128,7 @@ async function terminate(proc: ChildProcess, timeout = TERM_TIMEOUT): Promise<vo
 
 function runOnce(binary: string, cfg: Config, signal: AbortSignal, onSpawn?: () => void): Promise<number> {
   return new Promise<number>((resolve, reject) => {
-    const proc = spawn(binary, buildArgv(cfg), { stdio: "inherit" });
+    const proc = spawn(binary, buildArgv(cfg), { stdio: "inherit", env: buildEnv(cfg) });
     if (onSpawn) proc.once("spawn", onSpawn);
     const onAbort = () => {
       log("shutdown requested; terminating soloist (pid %s)", proc.pid);

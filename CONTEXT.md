@@ -86,6 +86,36 @@ is linked from `soloist-sink:monitor` like any output. Its raw PCM (48000:16:2) 
 external server to *pull* (`mode=client`). See ADR-0024.
 _Avoid_: remote Snapserver (ambiguous with LAN clients), relay (the WebSocket bridge).
 
+**Icecast Output** (Docker only):
+An Audio Output that streams Soloist's audio to an operator-run Icecast server; Encore is only
+the source client and never runs Icecast. A `pw-record` capture node (`soloist-icecast`) feeds
+an `ffmpeg` encoder whose output the Proxy sends as a source `PUT` to the mount. See ADR-0035.
+_Avoid_: Icecast server (that is the operator's), relay (the WebSocket bridge).
+
+**Listener Source**:
+What the Listener plays: the bundled Snapcast stream or the Icecast Output's mount. With
+Icecast, lyrics are delayed by the **Stream Lag** (measured by the Proxy from the server's
+burst-on-connect backlog) plus the browser's own buffering, and the guest can nudge it.
+_Avoid_: output (that is server-side).
+
+**Bluetooth Device**:
+A Bluetooth speaker (audio output only — no headsets, no phones as a source) known to the
+host's Bluetooth stack. The host owns the adapter and remembers every pairing; Encore only
+asks it to discover, pair, trust, connect and forget. While connected, its sink can be chosen
+like any other output — an Audio Output in Docker, the output device in standalone. A selected
+device that drops out is shown as disconnected and reconnected in the background, not treated
+as an error. All Bluetooth UI appears only when the host has a working Bluetooth adapter.
+_Avoid_: Audio Output (that is the selected sink, which exists only while connected), pairing
+on its own (that is the Spotify Login).
+
+**Bluetooth Pairing**:
+Bonding a Bluetooth Device to the host so it can be connected and trusted, started by the
+operator from the Landing Page after an on-demand scan. One runs at a time. If the speaker
+asks for a PIN, passkey or confirmation, the operator who started it answers in their browser;
+no answer cancels it. Always qualified as "Bluetooth" — never a bare "pair".
+_Avoid_: pairing / Connect pairing (that is the Spotify Login), connecting (a paired device
+connects and disconnects many times; it is paired once).
+
 **Autoplay**:
 Opt-in Hub behavior (off by default). Once the upstream connection is up and Soloist
 reports `logged_in: true` (via an `auth_state` event), the Hub injects `activate` then
@@ -221,7 +251,10 @@ A second, session-gated WebSocket the Landing Page opens alongside the Soloist d
 stream — the Proxy's own operator channel, kept strictly separate so the Soloist data
 stream stays pure (Soloist frames verbatim, auth only). It always carries the Proxy
 Status frame; a Debug Page additionally subscribes to the live frame mirror, Client list,
-and Webhook Delivery History over it. Only a browser holding a Web Session may open it.
+and Webhook Delivery History over it. It also carries the `bluetooth_prompt` stream: a
+PIN, passkey or confirmation request from a Bluetooth Pairing, sent only to the browser
+session that started the pairing, which answers with a `bluetooth_answer` message. Only a
+browser holding a Web Session may open it.
 _Avoid_: Soloist data stream / control WebSocket (that is the `/` Downstream Client
 stream), Relay (an outbound bridge, not an operator channel).
 
@@ -229,7 +262,8 @@ stream), Relay (an outbound bridge, not an operator channel).
 A connection on the App-Control WebSocket. It observes (Proxy Status, and on request the
 frame mirror, Client list, and Webhook Delivery History) but is never a Downstream Client:
 it is not counted in the Client Count, never appears in the Client list, and can never
-send a frame to the Soloist WebSocket.
+send a frame to the Soloist WebSocket. The `bluetooth_prompt` channel is not a Debug
+Subscriber stream: it is never subscribed to or broadcast, only pushed to the pairing session.
 _Avoid_: Downstream Client (that consumes the Soloist data stream and may hold control).
 
 **Proxy Status**:

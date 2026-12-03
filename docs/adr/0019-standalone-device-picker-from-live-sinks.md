@@ -36,3 +36,15 @@ device as a **dropdown** populated from it. The endpoint stays session-gated in 
   banner already covers it (`buildArgv` includes the device).
 - No config-schema or Docker-path change. This refines the ADR-0015 consequences that said
   the endpoint 404s in standalone and that Settings exposes a plain device field.
+
+## Chosen device never falls back
+
+With `target.object`/`node.target` alone, WirePlumber re-links a stream to the default sink
+when its target disappears, so a dropped Bluetooth speaker would move audio to the Pi's
+headphone jack. `node.dont-fallback=true` alone is not enough: WirePlumber 0.5 then destroys
+the stream (and sends the client a "defined target not found" error) unless `node.linger` is
+also set. In standalone with a device chosen, the Proxy spawns Soloist with
+`PIPEWIRE_PROPS="{ node.dont-fallback=true node.linger=true }"`: the stream stays unlinked
+(silent) while the sink is gone and WirePlumber re-links it when the sink returns, with no
+Soloist restart. A selftest proves this against real PipeWire when it is on PATH.
+"Soloist default (auto)" and Docker (pinned to `soloist-sink`) are unchanged.

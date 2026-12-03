@@ -1,0 +1,560 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Encore Bluetooth section — mockups</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Instrument+Sans:wght@400;500;600&display=swap" rel="stylesheet" />
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@phosphor-icons/web@2.1.1/src/bold/style.css" /><!-- brand mark only -->
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@phosphor-icons/web@2.1.1/src/fill/style.css" />
+<style>
+/* ---- tokens (lifted verbatim from src/web-vue/styles/tokens.css) ---- */
+:root {
+  --bg: #edece8; --card: #ffffff; --sub: #fbfbf9; --line: #e9e9e5; --line2: #dcdcd7;
+  --txt: #1b1b1a; --dim: #6d6d68; --faint: #78776f;
+  --ind: #0d9488; --ind-h: #0f766e; --ind-s: #e2f5f1; --link: #0f766e;
+  --ok: #16a34a; --ok-s: #eafaf0; --bad: #dc2626; --bad-s: #fdeaea;
+  --warn: #b45309; --warn-h: #92400e; --warn-s: #fdf3e7;
+  --on-ind: #fff; --on-warn: #fff;
+  --sans: 'Instrument Sans', system-ui, sans-serif;
+  --disp: 'Space Grotesk', system-ui, sans-serif;
+  --sh: 0 1px 2px rgba(20, 20, 20, .05); --sh2: 0 12px 40px rgba(30, 30, 40, .10);
+  --bar: rgba(255, 255, 255, .66); --savebar: rgba(255, 255, 255, .82);
+}
+:root[data-theme="dark"] {
+  --bg: #0b0f16; --card: #161e2b; --sub: #10161f; --line: #273241; --line2: #37455a;
+  --txt: #eef2f8; --dim: #a8b6c8; --faint: #8695a8;
+  --ind: #2dd4bf; --ind-h: #5eead4; --ind-s: rgba(45, 212, 191, .18); --link: #5eead4;
+  --ok: #4ade80; --ok-s: rgba(74, 222, 128, .14); --bad: #fb7185; --bad-s: rgba(251, 113, 133, .15);
+  --warn: #fbbf24; --warn-h: #f59e0b; --warn-s: rgba(251, 191, 36, .14);
+  --on-ind: #06231f; --on-warn: #2a1a02;
+  --sh: 0 1px 2px rgba(0, 0, 0, .5); --sh2: 0 16px 46px rgba(0, 0, 0, .55);
+  --bar: rgba(18, 25, 36, .58); --savebar: rgba(18, 25, 36, .66);
+}
+* { box-sizing: border-box; }
+html, body { min-height: 100%; }
+body {
+  margin: 0; background: var(--bg); color: var(--txt); font-family: var(--sans);
+  -webkit-font-smoothing: antialiased;
+  background-image:
+    radial-gradient(760px 420px at 8% -6%, rgba(13, 148, 136, .14), transparent 60%),
+    radial-gradient(720px 460px at 96% 4%, rgba(6, 182, 212, .10), transparent 60%);
+  background-attachment: fixed;
+}
+:root[data-theme="dark"] body {
+  background-image:
+    radial-gradient(920px 540px at 4% -10%, rgba(34, 211, 238, .16), transparent 62%),
+    radial-gradient(820px 560px at 100% 0%, rgba(56, 189, 248, .13), transparent 60%),
+    radial-gradient(780px 640px at 52% 116%, rgba(45, 212, 191, .13), transparent 62%);
+}
+a { color: var(--link); text-decoration: none; }
+a:hover { color: var(--ind-h); }
+.lbl { font-size: 11px; font-weight: 600; letter-spacing: .07em; text-transform: uppercase; color: var(--faint); }
+.flabel { font-size: 11px; font-weight: 600; letter-spacing: .07em; text-transform: uppercase; color: var(--dim); margin-bottom: 6px; display: block; }
+.card { background: var(--card); border: 1px solid var(--line); border-radius: 16px; box-shadow: var(--sh); }
+:root[data-theme="dark"] .card {
+  background:
+    linear-gradient(180deg, rgba(148, 163, 184, .13), rgba(148, 163, 184, .06)),
+    rgba(22, 30, 43, .72);
+  backdrop-filter: blur(22px) saturate(1.4); -webkit-backdrop-filter: blur(22px) saturate(1.4);
+  border-color: rgba(255, 255, 255, .12);
+  box-shadow: 0 14px 40px rgba(0, 0, 0, .5), inset 0 1px 0 rgba(255, 255, 255, .12);
+}
+.btn {
+  font-family: var(--sans); font-size: 13px; font-weight: 600; color: var(--txt); background: var(--card);
+  border: 1px solid var(--line2); border-radius: 10px; padding: 9px 14px; cursor: pointer;
+  display: inline-flex; align-items: center; gap: 7px; white-space: nowrap;
+}
+.btn:hover { border-color: var(--ind); color: var(--ind); }
+.btn.pri { background: var(--ind); color: var(--on-ind); border-color: var(--ind); }
+.btn.pri:hover { background: var(--ind-h); color: var(--on-ind); }
+.btn.pri-warn { background: var(--warn); color: var(--on-warn); border-color: var(--warn); }
+.btn.pri-warn:hover { background: var(--warn-h); color: var(--on-warn); border-color: var(--warn-h); }
+.btn:disabled { opacity: .5; cursor: default; }
+.btn:disabled:hover { border-color: var(--line2); color: var(--txt); }
+.pill { font-size: 12px; font-weight: 600; padding: 3px 10px; border-radius: 20px; display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.pill::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
+.pill.ok { background: var(--ok-s); color: var(--ok); }
+.pill.warn { background: var(--warn-s); color: var(--warn); }
+.pill.idle { background: var(--line); color: var(--dim); }
+.pill.set { background: var(--ind-s); color: var(--link); }
+.pill.set::before { display: none; }
+.sw { width: 38px; height: 22px; border-radius: 20px; position: relative; flex: 0 0 auto; border: none; padding: 0; cursor: pointer; }
+.sw i { position: absolute; top: 2px; width: 18px; height: 18px; border-radius: 50%; background: #fff; box-shadow: 0 1px 2px rgba(0, 0, 0, .2); }
+.sw.on { background: var(--ind); } .sw.on i { right: 2px; }
+.sw.off { background: #d7d7d1; } .sw.off i { left: 2px; }
+:root[data-theme="dark"] .sw.off { background: rgba(255, 255, 255, .16); }
+:root[data-theme="dark"] .sw i { background: #e7edf5; }
+.field { background: var(--sub); border: 1px solid var(--line2); border-radius: 10px; padding: 10px 12px; font-size: 14px; color: var(--txt); font-family: var(--sans); }
+.field:focus { outline: none; border-color: var(--ind); box-shadow: 0 0 0 3px var(--ind-s); }
+.navi { font-size: 13px; font-weight: 600; color: var(--dim); padding: 9px 12px; border-radius: 9px; cursor: pointer; display: flex; align-items: center; gap: 9px; }
+.navi.act { background: var(--ind-s); color: var(--link); }
+:root { accent-color: var(--ind); }
+html { scrollbar-color: var(--line2) transparent; }
+::selection { background: var(--ind-s); color: var(--ind-h); }
+:root[data-theme="dark"] ::selection { background: rgba(45, 212, 191, .28); color: #eafffb; }
+* { caret-color: var(--ind); }
+
+/* ---- mockup chrome (scaffolding, NOT part of the design) ---- */
+.chrome { position: sticky; top: 0; z-index: 60; display: flex; flex-wrap: wrap; gap: 10px 22px; align-items: center;
+  padding: 11px 20px; background: rgba(10, 14, 20, .9); backdrop-filter: blur(12px); border-bottom: 1px solid rgba(255, 255, 255, .08);
+  color: #dbe4ef; font-size: 12.5px; font-family: var(--sans); }
+.chrome .brandc { font-family: var(--disp); font-weight: 700; color: #fff; font-size: 14px; }
+.chrome .grp { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
+.chrome .grp > span { color: #8695a8; font-weight: 600; text-transform: uppercase; letter-spacing: .08em; font-size: 11px; }
+.seg2 { display: inline-flex; flex-wrap: wrap; background: rgba(255, 255, 255, .07); border: 1px solid rgba(255, 255, 255, .12); border-radius: 9px; padding: 2px; }
+.seg2 button { font: inherit; font-weight: 600; font-size: 12px; color: #aab6c6; background: none; border: 0; border-radius: 7px; padding: 5px 10px; cursor: pointer; }
+.seg2 button.on { background: #2dd4bf; color: #06231f; }
+.seg2 button.na { opacity: .45; }
+.note { width: 100%; color: #8695a8; font-size: 12px; }
+.note b { color: #dbe4ef; font-weight: 600; }
+
+/* ---- app shell (from App.vue) ---- */
+.topbar { position: sticky; top: 0; z-index: 40; display: flex; align-items: center; gap: 14px; padding: 9px 20px; background: var(--bar);
+  backdrop-filter: blur(20px) saturate(1.6); -webkit-backdrop-filter: blur(20px) saturate(1.6); border-bottom: 1px solid var(--line2);
+  box-shadow: 0 6px 22px rgba(30, 30, 40, .06), inset 0 1px 0 rgba(255, 255, 255, .55); }
+:root[data-theme="dark"] .topbar { border-bottom-color: rgba(255, 255, 255, .06); box-shadow: 0 8px 26px rgba(0, 0, 0, .34), inset 0 1px 0 rgba(255, 255, 255, .05); }
+.brand { display: flex; align-items: center; gap: 10px; }
+.brandmark { width: 34px; height: 34px; border-radius: 10px; display: flex; align-items: center; justify-content: center; background: linear-gradient(140deg, #14b8a6, #0d9488); color: #fff; font-size: 20px; }
+.brandtxt { font-family: var(--disp); font-size: 16px; font-weight: 700; letter-spacing: -.01em; }
+.nav { display: flex; gap: 2px; }
+.tab { font-size: 13px; font-weight: 600; color: var(--dim); padding: 8px 13px; border-radius: 9px; }
+.tab.act { background: var(--ind-s); color: var(--link); }
+.spacer { flex: 1; }
+.menubtn { width: 36px; height: 36px; border-radius: 10px; display: grid; place-items: center; background: var(--card); border: 1px solid var(--line2); color: var(--txt); font-size: 18px; }
+.wrap { max-width: 1200px; margin: 0 auto; padding: 24px 30px 60px; }
+
+/* ---- Settings master-detail (from Settings.vue) ---- */
+.settings { display: grid; grid-template-columns: 208px minmax(0, 1fr); gap: 22px; align-items: start; max-width: 940px; margin: 0 auto; }
+.side { display: flex; flex-direction: column; gap: 2px; position: sticky; top: 78px; }
+.side .navi i { color: var(--faint); font-size: 17px; }
+.side .navi.act i { color: var(--link); }
+
+/* ---- SectionCard ---- */
+.sect { padding: 22px; margin-bottom: 18px; }
+.sect-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 14px; margin-bottom: 16px; }
+.sect-title { font-family: var(--disp); font-size: 16px; font-weight: 700; letter-spacing: -.01em; }
+.sect-sub { font-size: 12.5px; color: var(--dim); margin-top: 2px; }
+.sect-action { flex: 0 0 auto; display: flex; align-items: center; gap: 12px; }
+.stamp { font-size: 12px; color: var(--faint); white-space: nowrap; }
+
+/* ---- output rows (from Audio.vue) — reused for Bluetooth Devices ---- */
+.list { display: flex; flex-direction: column; gap: 10px; }
+.out { border: 1px solid var(--line); border-radius: 12px; background: var(--sub); overflow: hidden; }
+.out.on { border-color: var(--ind); background: var(--ind-s); }
+.out-head { display: flex; align-items: center; gap: 14px; padding: 12px 14px; }
+.tile { width: 38px; height: 38px; border-radius: 9px; flex: 0 0 auto; display: flex; align-items: center; justify-content: center; background: var(--line); color: var(--faint); font-size: 19px; }
+.out.on .tile, .tile.live { background: var(--ind); color: var(--on-ind); }
+.meta { flex: 1; min-width: 0; }
+.name { font-size: 14px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--dim); }
+.out.on .name, .name.live { color: var(--txt); }
+.kind { font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--faint); margin-top: 2px; }
+.sub { padding: 12px 14px; border-top: 1px solid var(--line); }
+.stream { max-width: 360px; width: 100%; }
+.delay { max-width: 160px; }
+
+/* ---- Bluetooth additions ---- */
+.dev { background: var(--sub); }
+.mac { font-size: 12px; color: var(--faint); margin-top: 2px; font-variant-numeric: tabular-nums; }
+.acts { display: flex; align-items: center; gap: 8px; flex: 0 0 auto; }
+.iconbtn { width: 36px; height: 36px; padding: 0; justify-content: center; font-size: 16px; color: var(--dim); }
+.iconbtn:hover { color: var(--bad); border-color: var(--bad); }
+.group { margin-top: 20px; }
+.group-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+.spin { width: 14px; height: 14px; border-radius: 50%; border: 2px solid var(--line2); border-top-color: var(--ind); animation: ls-spin .7s linear infinite; flex: 0 0 auto; }
+@keyframes ls-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .spin { animation-duration: 1.6s; } }
+.busy { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 600; color: var(--link); white-space: nowrap; }
+.hint { display: flex; gap: 10px; align-items: flex-start; font-size: 12.5px; line-height: 1.5; color: var(--dim); background: var(--sub); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; }
+.hint i { font-size: 16px; color: var(--faint); flex: 0 0 auto; margin-top: 1px; }
+.hint b { color: var(--txt); font-weight: 600; }
+.hint.warn { background: var(--warn-s); border-color: transparent; color: var(--warn); }
+.hint.warn i, .hint.warn b { color: var(--warn); }
+.hint.bad { background: var(--bad-s); border-color: transparent; color: var(--bad); align-items: center; }
+.hint.bad i, .hint.bad b { color: var(--bad); }
+.hint .grow { flex: 1; }
+.hint a { font-weight: 600; white-space: nowrap; }
+.list + .hint, .hint + .list, .hint + .hint { margin-top: 12px; }
+.inrow { margin: 0 14px 12px; }
+.empty { font-size: 13px; color: var(--faint); padding: 18px 0 4px; text-align: center; }
+.empty-search { font-size: 13px; color: var(--faint); padding: 10px 0; }
+.unavail { display: flex; align-items: center; gap: 10px; font-size: 13px; color: var(--dim); }
+.unavail i { font-size: 17px; color: var(--faint); }
+.unavail-card { padding: 14px 18px; }
+.lnk { display: inline-flex; align-items: center; gap: 3px; font-weight: 600; }
+
+/* ---- standalone (from SettingsSoloist.vue) ---- */
+.grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 16px 20px; align-items: start; }
+.tf .field { width: 100%; }
+.dev-label { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.linkbtn { background: none; border: none; padding: 0; cursor: pointer; font-size: 12px; font-weight: 600; color: var(--link); font-family: var(--sans); display: inline-flex; align-items: center; gap: 6px; }
+.linkbtn:disabled { color: var(--faint); cursor: default; }
+.dev-hint { font-size: 11.5px; color: var(--faint); margin-top: 4px; }
+.span2 { grid-column: 1 / -1; }
+.secret { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.setrow { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-top: 20px; padding-top: 18px; border-top: 1px solid var(--line); }
+.setrow-title { font-size: 14px; font-weight: 600; }
+.setrow-sub { font-size: 12.5px; color: var(--dim); margin-top: 2px; }
+
+/* ---- dialog (from App.vue .confirm) ---- */
+.scrim { position: fixed; inset: 0; z-index: 50; background: rgba(20, 20, 30, .45); display: grid; place-items: center; padding: 20px; }
+.confirm { border: 1px solid var(--line2); border-radius: 16px; background: var(--card); color: var(--txt); box-shadow: var(--sh2); padding: 22px; max-width: 380px; width: 100%; }
+.confirm-title { font-family: var(--disp); font-size: 16px; font-weight: 700; margin: 0 0 8px; letter-spacing: -.01em; }
+.confirm-body { font-size: 13px; color: var(--dim); line-height: 1.5; margin: 0 0 16px; }
+.confirm-actions { display: flex; justify-content: flex-end; align-items: center; gap: 8px; }
+.confirm-actions .stamp { margin-right: auto; }
+.passkey { font-family: var(--disp); font-size: 30px; font-weight: 700; letter-spacing: .06em; font-variant-numeric: tabular-nums; text-align: center;
+  background: var(--sub); border: 1px solid var(--line); border-radius: 12px; padding: 14px; margin: 0 0 16px; }
+.pinfield { width: 100%; margin-bottom: 16px; font-variant-numeric: tabular-nums; letter-spacing: .08em; }
+
+@media (max-width: 860px) {
+  .nav { display: none; }
+  .wrap { padding: 18px 15px 60px; }
+}
+@media (max-width: 720px) {
+  .settings { grid-template-columns: 1fr; gap: 14px; }
+  .side { position: static; flex-direction: row; gap: 6px; overflow-x: auto; }
+  .navi { white-space: nowrap; flex: 0 0 auto; }
+}
+@media (max-width: 640px) {
+  .grid2 { grid-template-columns: 1fr; }
+  .out-head { flex-wrap: wrap; }
+  .dev .acts { width: 100%; justify-content: flex-end; }
+  .hint.bad { flex-wrap: wrap; }
+  .hint.bad .btn { margin-left: auto; }
+}
+</style>
+</head>
+<body>
+
+<div class="chrome">
+  <div class="brandc">Bluetooth mockups</div>
+  <div class="grp"><span>Placement</span><div class="seg2" id="placement"></div></div>
+  <div class="grp"><span>Theme</span><div class="seg2" id="theme"></div></div>
+  <div class="grp"><span>State</span><div class="seg2" id="state"></div></div>
+  <div class="note" id="note"></div>
+</div>
+
+<header class="topbar">
+  <div class="brand"><div class="brandmark"><i class="ph-bold ph-music-notes-simple"></i></div><div class="brandtxt">Encore</div></div>
+  <nav class="nav">
+    <a class="tab">Now Playing</a><a class="tab">Lyrics</a><a class="tab act">Settings</a><a class="tab">Debug</a>
+  </nav>
+  <div class="spacer"></div>
+  <div class="menubtn"><i class="ph-fill ph-list"></i></div>
+</header>
+
+<main class="wrap"><div class="settings" id="app"></div></main>
+<div id="modal"></div>
+
+<script>
+const PLACEMENTS = [["docker", "Docker"], ["standalone", "Standalone"]];
+const THEMES = [["light", "Light"], ["dark", "Dark"]];
+const STATES = [
+  ["unavailable", "Unavailable"],
+  ["none", "No devices"],
+  ["paired", "Paired devices"],
+  ["scanning", "Scanning"],
+  ["found", "Scan done"],
+  ["pairing", "Bluetooth Pairing"],
+  ["pin", "PIN entry"],
+  ["passkey", "Passkey entry"],
+  ["confirm", "Passkey confirm"],
+  ["failed", "Bluetooth Pairing failed"],
+  ["nosink", "No sink"],
+  ["forget", "Forget"],
+  ["multi", "2+ Bluetooth outputs"],
+  ["delay", "Delay hint"],
+];
+const BUSY = ["pairing", "pin", "passkey", "confirm"];
+const DOCKER_ONLY = new Set(["multi", "delay"]);
+const NOTES = {
+  unavailable: "No adapter on the host, or no <b>org.bluez</b> on the system bus. All Bluetooth UI is hidden and replaced by this one line. There's no config flag.",
+  none: "BlueZ and an adapter are present, but nothing is paired yet.",
+  paired: "Paired Bluetooth Devices. A disconnected device is grey, not an error: it's retried in the background and never raises the Menu badge.",
+  scanning: "An on-demand scan runs for 20 s, powering the adapter on if needed. Only named audio-sink devices are listed; unnamed and already-paired devices are left out. Click <b>Scan for speakers</b> in any state to run the live countdown.",
+  found: "The scan has finished. Each found speaker has its own <b>Pair speaker</b> button.",
+  pairing: "One Bluetooth Pairing at a time: the other <b>Pair speaker</b> buttons are disabled until it ends.",
+  pin: "The speaker asked for a PIN (BlueZ RequestPinCode). Only the operator who started the Bluetooth Pairing sees the prompt; no answer cancels it.",
+  passkey: "The speaker asked for a 6-digit passkey (BlueZ RequestPasskey). Same dialog as the PIN, numeric only.",
+  confirm: "The speaker shows a passkey and asks for confirmation (BlueZ RequestConfirmation).",
+  failed: "The Bluetooth Pairing failed, was cancelled, or timed out waiting for an answer.",
+  nosink: "BlueZ says connected, but PipeWire never created a <b>bluez_output.*</b> sink. Shown as its own status so the host audio-server conflict can be diagnosed.",
+  forget: "Forget removes the device from the host's BlueZ. The selected-output entry in the Config File is left alone.",
+  multi: "Shown in Audio Outputs whenever more than one Bluetooth output is selected, connected or not. There's no cap.",
+  delay: "Shown in Audio Outputs while a Bluetooth output and a hardware sink are both on. It points at the existing per-output Delay (ADR-0013).",
+};
+const s = { placement: "docker", theme: "light", state: "paired" };
+const hp = new URLSearchParams(location.hash.slice(1));
+for (const [k, v] of hp) if (k in s) s[k] = v;
+if (hp.get("chrome") === "0") document.querySelector(".chrome").style.display = "none";
+let timer = null, left = 20;
+
+const ic = (n, w = "fill") => `<i class="ph-${w} ph-${n}"></i>`;
+
+function seg(el, opts, key) {
+  el.innerHTML = opts.map(([v, l]) =>
+    `<button data-v="${v}" class="${s[key] === v ? "on" : ""} ${key === "state" && s.placement === "standalone" && DOCKER_ONLY.has(v) ? "na" : ""}">${l}</button>`).join("");
+  el.onclick = (e) => { const b = e.target.closest("button"); if (!b) return; stopScan(); s[key] = b.dataset.v; render(); };
+}
+
+// ---------- data ----------
+const JBL = { name: "JBL Flip 6", mac: "4C:87:5D:12:A0:3F" };
+const KITCHEN = { name: "Kitchen Speaker", mac: "F4:4E:FD:61:0B:92" };
+const BOOM = { name: "UE BOOM 3", mac: "C0:28:8D:4A:77:E1" };
+const XBOOM = { name: "LG XBOOM Go", mac: "70:BF:92:3C:15:08" };
+const SOUNDCORE = { name: "Soundcore Motion 300", mac: "7A:11:C4:9E:02:D5" };
+
+function paired(st) {
+  if (st === "none") return [];
+  const kitchen = st === "multi" ? "connected" : "disconnected";
+  return [
+    { ...JBL, conn: st === "nosink" ? "nosink" : "connected", output: true },
+    { ...KITCHEN, conn: kitchen, output: s.placement === "docker" && st !== "delay" },
+  ];
+}
+function found(st) {
+  if (st === "scanning") return left > 13 ? [BOOM] : left > 6 ? [BOOM, XBOOM] : [BOOM, XBOOM, SOUNDCORE];
+  if (["found", "pairing", "pin", "passkey", "confirm", "failed"].includes(st)) return [BOOM, XBOOM, SOUNDCORE];
+  return null;
+}
+
+// ---------- Bluetooth pieces ----------
+function scanAction(st, small) {
+  if (st === "scanning") return `<span class="busy"><span class="spin"></span>Scanning… ${left} s</span>`;
+  const label = found(st) ? "Scan again" : "Scan for speakers";
+  const busy = BUSY.includes(st);
+  return small
+    ? `<button type="button" class="linkbtn" data-go="scan" ${busy ? "disabled" : ""}>${label}</button>`
+    : `<button type="button" class="btn" data-go="scan" ${busy ? "disabled" : ""}>${ic("bluetooth")}${label}</button>`;
+}
+
+function deviceRow(d) {
+  const live = d.conn !== "disconnected";
+  const pill = d.conn === "connected" ? `<span class="pill ok">Connected</span>`
+    : d.conn === "nosink" ? `<span class="pill warn">No audio sink</span>`
+    : `<span class="pill idle">Disconnected</span>`;
+  let acts = "";
+  if (s.placement === "standalone" && d.conn === "connected") {
+    if (d.output) acts += `<span class="pill set">Output device</span>`;
+  }
+  acts += d.conn === "disconnected" ? `<button type="button" class="btn">Connect</button>` : `<button type="button" class="btn">Disconnect</button>`;
+  acts += `<button type="button" class="btn iconbtn" aria-label="Forget ${d.name}" title="Forget" data-go="forget">${ic("trash")}</button>`;
+  const nosink = d.conn === "nosink" ? `<div class="hint warn inrow">${ic("warning")}<div class="grow"><b>Connected, but no audio sink appeared.</b> ${
+    s.placement === "docker"
+      ? "The host is probably running a Bluetooth-enabled PipeWire or PulseAudio, which takes the speaker away from Encore. Turn off Bluetooth audio on the host, then reconnect."
+      : "PipeWire on the host didn't create a sink for this speaker. Check that PipeWire's Bluetooth support is installed, then reconnect."
+  } <a class="lnk" href="#">Troubleshooting ${ic("arrow-up-right")}</a></div></div>` : "";
+  return `<div class="out dev">
+    <div class="out-head">
+      <div class="tile ${live ? "live" : ""}">${ic(d.conn === "disconnected" ? "bluetooth" : "bluetooth-connected")}</div>
+      <div class="meta"><div class="name ${live ? "live" : ""}">${d.name}</div><div class="mac">${d.mac}</div></div>
+      ${pill}
+      <div class="acts">${acts}</div>
+    </div>${nosink}
+  </div>`;
+}
+
+function foundRow(d, st) {
+  const pairingThis = d === BOOM && BUSY.includes(st);
+  const otherBusy = d !== BOOM && BUSY.includes(st);
+  const right = pairingThis
+    ? `<span class="busy"><span class="spin"></span>Bluetooth Pairing…</span><button type="button" class="btn">Cancel</button>`
+    : `<button type="button" class="btn" data-go="pairing" ${otherBusy ? "disabled" : ""}>Pair speaker</button>`;
+  return `<div class="out dev">
+    <div class="out-head">
+      <div class="tile">${ic("speaker-hifi")}</div>
+      <div class="meta"><div class="name live">${d.name}</div><div class="mac">${d.mac}</div></div>
+      <div class="acts">${right}</div>
+    </div>
+    ${pairingThis && st === "pairing" ? `<div class="hint inrow">${ic("info")}<div>Put the speaker in Bluetooth pairing mode if it isn't already. Encore will ask here if it needs a PIN or a confirmation.</div></div>` : ""}
+  </div>`;
+}
+
+function btBody(st) {
+  const devs = paired(st);
+  const f = found(st);
+  let h = devs.length
+    ? `<div class="list">${devs.map(deviceRow).join("")}</div>`
+    : `<p class="empty">No Bluetooth Devices yet. Scan to find a speaker nearby.</p>`;
+  if (st === "failed") {
+    h += `<div class="hint bad">${ic("x-circle")}<div class="grow"><b>Bluetooth Pairing with ${BOOM.name} failed.</b> The speaker didn't respond in time. Put it in Bluetooth pairing mode and try again.</div><button type="button" class="btn" data-go="pairing">Try again</button></div>`;
+  }
+  if (f) {
+    h += `<div class="group"><div class="group-head"><span class="lbl">Found nearby</span>${st === "scanning" ? "" : `<span class="stamp">Scan finished</span>`}</div>`;
+    h += f.length ? `<div class="list">${f.map((d) => foundRow(d, st)).join("")}</div>` : `<p class="empty-search">No speakers found. Put the speaker in Bluetooth pairing mode and scan again.</p>`;
+    h += `</div>`;
+  }
+  return h;
+}
+
+const unavailLine = `<div class="unavail">${ic("bluetooth-slash")}<span>Bluetooth isn't available: the host has no Bluetooth adapter, or BlueZ isn't running.</span></div>`;
+
+// ---------- Docker: Settings › Audio Outputs ----------
+function audioOutputs(st) {
+  const devs = st === "unavailable" ? [] : paired(st);
+  const rows = [
+    { name: "Snapcast", kind: "Snapcast stream", icon: "broadcast", on: true, snap: true },
+    { name: "Built-in Audio Analog Stereo", kind: "Hardware sink", icon: "speaker-hifi", on: st === "delay" },
+  ];
+  for (const d of devs) {
+    if (d.conn === "nosink") { if (d.output) rows.push({ name: d.name, kind: "Bluetooth speaker · connected, no audio sink", icon: "bluetooth-connected", on: true, bt: true, gone: true }); continue; }
+    if (d.conn === "connected") rows.push({ name: d.name, kind: "Bluetooth speaker", icon: "bluetooth-connected", on: d.output, bt: true });
+    else if (d.output) rows.push({ name: d.name, kind: "Bluetooth speaker · disconnected, reconnecting", icon: "bluetooth", on: true, bt: true, gone: true });
+  }
+  const btOn = rows.filter((r) => r.bt && r.on).length;
+  const row = (r) => {
+    let sub = "";
+    if (r.on && r.snap) sub = `<div class="sub"><label class="flabel">Stream name</label><input class="field stream" value="Encore" /></div>`;
+    else if (r.on && !r.gone) {
+      sub = `<div class="sub"><label class="flabel">Delay (ms)</label><input class="field delay" type="number" value="0" /></div>`;
+    }
+    return `<div class="out ${r.on && !r.gone ? "on" : "off"}">
+      <div class="out-head">
+        <div class="tile">${ic(r.icon)}</div>
+        <div class="meta"><div class="name">${r.name}</div><div class="kind">${r.kind}</div></div>
+        <button type="button" class="sw ${r.on ? "on" : "off"}" aria-label="${r.name} output"><i></i></button>
+      </div>${sub}
+    </div>`;
+  };
+  const multi = btOn > 1 ? `<div class="hint warn">${ic("warning")}<div><b>${btOn} Bluetooth outputs are selected.</b> While connected they share one Bluetooth radio, so expect dropouts, and they can drift out of step with each other.</div></div>` : "";
+  const delay = st === "delay" ? `<div class="hint">${ic("info")}<div><b>Bluetooth speakers play a little late.</b> To keep the hardware sinks in step with a Bluetooth output, give them a <b>Delay</b>.</div></div>` : "";
+  return `<section class="card sect">
+    <header class="sect-head">
+      <div><div class="sect-title">Audio Outputs</div><div class="sect-sub">Route Soloist's stream to Snapcast or a hardware sink.</div></div>
+      <div class="sect-action"><span class="stamp">Updated 14:02:31</span><button type="button" class="btn">Refresh sinks</button></div>
+    </header>
+    ${multi}${delay}
+    <div class="list">${rows.map(row).join("")}</div>
+  </section>`;
+}
+
+function dockerBluetooth(st) {
+  if (st === "unavailable") return `<section class="card sect unavail-card">${unavailLine}</section>`;
+  return `<section class="card sect">
+    <header class="sect-head">
+      <div><div class="sect-title">Bluetooth</div><div class="sect-sub">Bluetooth speakers the host knows. A connected speaker shows up in Audio Outputs.</div></div>
+      <div class="sect-action">${scanAction(st)}</div>
+    </header>
+    ${btBody(st)}
+  </section>`;
+}
+
+// ---------- Standalone: Settings › Soloist ----------
+function standalone(st) {
+  const devs = st === "unavailable" ? [] : paired(st);
+  const out = devs.find((d) => d.output);
+  const selected = out ? out.name : "";
+  const live = devs.filter((d) => d.conn === "connected");
+  const missing = out && out.conn !== "connected" ? `<option selected>${out.name} (not detected)</option>` : "";
+  const bt = st === "unavailable"
+    ? `<div class="span2">${unavailLine}</div>`
+    : `<div class="span2">
+        <div class="dev-label"><span class="flabel">Bluetooth speakers</span>${scanAction(st, true)}</div>
+        ${btBody(st)}
+      </div>`;
+  return `<section class="card sect">
+    <header class="sect-head"><div><div class="sect-title">Soloist</div><div class="sect-sub">Identity, credentials, and playback behaviour.</div></div></header>
+    <div class="grid2">
+      <div class="tf"><label class="flabel">Device name</label><input class="field" value="Living Room" /></div>
+      <div class="tf">
+        <div class="dev-label"><label class="flabel">PipeWire output device</label><button type="button" class="linkbtn">Refresh</button></div>
+        <select class="field">
+          <option ${selected ? "" : "selected"}>Soloist default (auto)</option>
+          <option>Built-in Audio Analog Stereo</option>
+          ${live.map((d) => `<option ${d.name === selected ? "selected" : ""}>${d.name}</option>`).join("")}${missing}
+        </select>
+        <div class="dev-hint">Restart Soloist to apply.</div>
+      </div>
+      ${bt}
+      <div class="tf"><label class="flabel">Soloist API key</label><div class="secret"><span class="pill ok">Set</span><span><button type="button" class="btn">View</button> <button type="button" class="btn">Replace</button></span></div></div>
+      <div class="tf"><label class="flabel">WebSocket auth token</label><div class="secret"><span class="pill ok">Set</span><span><button type="button" class="btn">View</button> <button type="button" class="btn">Replace</button></span></div></div>
+    </div>
+    <div class="setrow">
+      <div><div class="setrow-title">Autoplay on login</div><div class="setrow-sub">Start playback automatically once Soloist signs in.</div></div>
+      <button type="button" class="sw off" aria-label="Autoplay on login"><i></i></button>
+    </div>
+  </section>`;
+}
+
+// ---------- modals ----------
+function modal(st) {
+  if (st === "pin" || st === "passkey") {
+    const pin = st === "pin";
+    return `<div class="scrim"><div class="confirm" role="dialog" aria-labelledby="m-t">
+    <h2 class="confirm-title" id="m-t">Bluetooth Pairing: ${BOOM.name}</h2>
+    <p class="confirm-body">${pin
+      ? "The speaker is asking for a PIN. It's usually in the speaker's manual."
+      : "The speaker is asking for a 6-digit passkey. It's usually in the speaker's manual or on its display."}</p>
+    <label class="flabel" for="pin">${pin ? "PIN" : "Passkey"}</label>
+    <input id="pin" class="field pinfield" ${pin ? 'maxlength="16"' : 'inputmode="numeric" maxlength="6" placeholder="000000"'} autocomplete="off" />
+    <div class="confirm-actions"><span class="stamp">Cancels in 24 s</span><button type="button" class="btn" data-go="found">Cancel</button><button type="button" class="btn pri" data-go="paired">Continue</button></div>
+  </div></div>`;
+  }
+  if (st === "confirm") return `<div class="scrim"><div class="confirm" role="dialog" aria-labelledby="m-t">
+    <h2 class="confirm-title" id="m-t">Bluetooth Pairing: ${BOOM.name}</h2>
+    <p class="confirm-body">Does the speaker show this passkey?</p>
+    <div class="passkey">482 019</div>
+    <div class="confirm-actions"><span class="stamp">Cancels in 24 s</span><button type="button" class="btn" data-go="found">No, cancel</button><button type="button" class="btn pri" data-go="paired">Yes, it matches</button></div>
+  </div></div>`;
+  if (st === "forget") return `<div class="scrim"><div class="confirm" role="dialog" aria-labelledby="m-t">
+    <h2 class="confirm-title" id="m-t">Forget ${KITCHEN.name}?</h2>
+    <p class="confirm-body">The host will remove its Bluetooth Pairing. To use the speaker again, scan for it and start a new Bluetooth Pairing.</p>
+    <div class="confirm-actions"><button type="button" class="btn" data-go="paired">Cancel</button><button type="button" class="btn pri-warn" data-go="paired">Forget</button></div>
+  </div></div>`;
+  return "";
+}
+
+// ---------- render ----------
+function nav() {
+  const items = s.placement === "docker"
+    ? [["spotify-logo", "Soloist"], ["speaker-hifi", "Audio Outputs", 1], ["broadcast", "Snapcast"], ["headphones", "Listener"], ["webhooks-logo", "Webhooks"], ["plugs", "WebSocket Relay"], ["lock", "Web Access"]]
+    : [["spotify-logo", "Soloist", 1], ["headphones", "Listener"], ["webhooks-logo", "Webhooks"], ["plugs", "WebSocket Relay"], ["lock", "Web Access"]];
+  return `<nav class="side">${items.map(([i, l, a]) => `<a class="navi ${a ? "act" : ""}">${ic(i)}<span>${l}</span></a>`).join("")}</nav>`;
+}
+
+function render() {
+  document.documentElement.dataset.theme = s.theme;
+  seg(document.getElementById("placement"), PLACEMENTS, "placement");
+  seg(document.getElementById("theme"), THEMES, "theme");
+  seg(document.getElementById("state"), STATES, "state");
+  let st = s.state;
+  let note = NOTES[st];
+  if (s.placement === "standalone" && DOCKER_ONLY.has(st)) {
+    note = `<b>Docker only.</b> Standalone has one output device and no per-output Delay, so this hint never shows there. Showing <b>Paired devices</b> instead.`;
+    st = "paired";
+  }
+  const where = s.placement === "docker"
+    ? "Docker: Settings › Audio Outputs, a Bluetooth card below the Audio Outputs card."
+    : "Standalone: Settings › Soloist, a full-width Bluetooth block below the PipeWire output-device dropdown.";
+  document.getElementById("note").innerHTML = `${where} ${note}`;
+  const detail = s.placement === "docker" ? audioOutputs(st) + dockerBluetooth(st) : standalone(st);
+  document.getElementById("app").innerHTML = nav() + `<div class="detail">${detail}</div>`;
+  document.getElementById("modal").innerHTML = modal(st);
+}
+
+function stopScan() { if (timer) { clearInterval(timer); timer = null; } left = 20; }
+
+document.addEventListener("click", (e) => {
+  const b = e.target.closest("[data-go]");
+  if (!b || b.disabled) return;
+  const go = b.dataset.go;
+  stopScan();
+  if (go === "scan") {
+    s.state = "scanning"; render();
+    timer = setInterval(() => {
+      left -= 1;
+      if (left <= 0) { stopScan(); s.state = "found"; }
+      render();
+    }, 1000);
+    return;
+  }
+  s.state = go; render();
+});
+
+render();
+</script>
+</body>
+</html>

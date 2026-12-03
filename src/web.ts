@@ -2,12 +2,28 @@ import { readFileSync } from "node:fs";
 import { resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { ConfigError, MIN_PASSWORD_LENGTH, applyApiConfig, configSummary, hashPassword, isPasswordHashed, maskConfig, saveConfig, verifyPassword, type Config } from "./config.js";
+import { ConfigError, MIN_PASSWORD_LENGTH, applyApiConfig, configSummary, hashPassword, icecastListenUrl, isPasswordHashed, maskConfig, saveConfig, verifyPassword, type Config } from "./config.js";
 import type { RelayStatus } from "./relay.js";
-import type { ExternalSnapcastStatus } from "./wire-contract.js";
+import type { ExternalSnapcastStatus, IcecastStatus, ListenIcecast } from "./wire-contract.js";
 import type { SoloistControl } from "./supervisor.js";
-import { getSinkCache, refreshSinkCache, reconcileOutputs, listStandaloneSinks } from "./pipewire.js";
+import { getSinkCache, refreshSinkCache, reconcileOutputs, listStandaloneSinks, listPipewireSinks } from "./pipewire.js";
+import type { PwSink } from "./wire-contract.js";
 import { isDockerMode } from "./runtime.js";
+import {
+  BluetoothError,
+  type BluetoothErrorKind,
+  connectBluetooth,
+  disconnectBluetooth,
+  forgetBluetooth,
+  getScan,
+  listBluetooth,
+  pairBluetooth,
+  cancelPairing,
+  startScan,
+  systemBus,
+} from "./bluetooth.js";
+import { bluetoothView, selectedBluetoothMacs } from "./bluetooth-reconnect.js";
+import { sessionFingerprint } from "./appcontrol.js";
 import { restartSnapserver, snapcastNeedsRestart } from "./snapserver.js";
 import { safeStrEqual } from "./util.js";
 import { SESSION_COOKIE, signSession, sessionUser, webConfigured } from "./session.js";
@@ -30,6 +46,7 @@ const REVEALABLE = new Map<string, (cfg: Config) => string>([
   ["proxy.token", (cfg) => cfg.proxy.token],
   ["relay.authorization", (cfg) => cfg.relay.authorization],
   ["relay.appSecret", (cfg) => cfg.relay.appSecret],
+  ["audio.icecast.password", (cfg) => cfg.audio.icecast.password],
 ]);
 
 const CONTENT_TYPES: Record<string, string> = {
@@ -91,8 +108,27 @@ function serveOverlay(res: ServerResponse, cfg: Config): void {
 // Embeds the Read-only Token for the Listener page's observe-only socket and the
 // display name, so the wordmark renders correctly on first paint.
 export function listenBootstrap(cfg: Config): string {
-  const payload = JSON.stringify({ token: cfg.proxy.readonlyToken, displayName: cfg.listenerDisplayName, accent: cfg.listenerAccent }).replace(/</g, "\\u003c");
+  const payload = JSON.stringify({ token: cfg.proxy.readonlyToken, displayName: cfg.listenerDisplayName, accent: cfg.listenerAccent, source: cfg.listenerSource, icecastUrl: listenerIcecastUrl(cfg) }).replace(/</g, "\\u003c");
   return `<script>window.__SOLOIST_LISTEN__=${payload};</script>`;
+}
+
+// The mount the Listener plays, or "" when it plays Snapcast or Icecast isn't set up.
+function listenerIcecastUrl(cfg: Config): string {
+  const i = cfg.audio.icecast;
+  return cfg.listenerSource === "icecast" && i.enabled ? icecastListenUrl(i) : "";
+}
+
+// Tells the sign-in page whether to offer the public Listener to guests.
+function serveLogin(res: ServerResponse, cfg: Config): void {
+  let html: string;
+  try {
+    html = readFileSync(resolve(WEB_ROOT, "login.html"), "utf8");
+  } catch {
+    res.writeHead(404).end("Not found\n");
+    return;
+  }
+  html = html.replace("<!--__LOGIN_BOOTSTRAP__-->", () => `<script>window.__ENCORE_LOGIN__=${JSON.stringify({ listener: cfg.listener })};</script>`);
+  res.writeHead(200, { "content-type": CONTENT_TYPES.html }).end(html);
 }
 
 function serveListen(res: ServerResponse, cfg: Config): void {
@@ -120,6 +156,49 @@ function failClosed(res: ServerResponse): void {
   res.writeHead(503, { "content-type": "text/plain; charset=utf-8" }).end(
     "Web UI not configured: complete first-run setup at /setup.\n",
   );
+}
+
+type BluetoothAction = (address: unknown, fingerprint: string | null) => Promise<void>;
+const BLUETOOTH_ACTIONS: Record<string, BluetoothAction> = {
+  "/api/bluetooth/pair": (address, fingerprint) => pairBluetooth(address, systemBus, fingerprint),
+  "/api/bluetooth/connect": (address) => connectBluetooth(address),
+  "/api/bluetooth/disconnect": (address) => disconnectBluetooth(address),
+  "/api/bluetooth/forget": (address) => forgetBluetooth(address),
+};
+
+const BLUETOOTH_STATUS: Record<BluetoothErrorKind, number> = {
+  busy: 409,
+  auth: 422,
+  "bad-address": 400,
+  "not-found": 404,
+  cancelled: 409,
+  failed: 502,
+};
+
+function sendBluetoothFailure(res: ServerResponse, err: unknown): void {
+  const e = err instanceof BluetoothError ? err : new BluetoothError("failed", (err as Error).message);
+  json(res, BLUETOOTH_STATUS[e.kind], {
+    ok: false,
+    error: e.message,
+    ...(e.kind === "cancelled" ? { cancelled: true } : {}),
+  });
+}
+
+async function handleBluetoothAction(
+  req: IncomingMessage,
+  res: ServerResponse,
+  action: BluetoothAction,
+): Promise<void> {
+  let address: unknown;
+  try {
+    address = (JSON.parse(await readBody(req)) as { address?: unknown } | null)?.address;
+  } catch {}
+  try {
+    await action(address, sessionFingerprint(req.headers.cookie));
+    json(res, 200, { ok: true });
+  } catch (err) {
+    sendBluetoothFailure(res, err);
+  }
 }
 
 function readBody(req: IncomingMessage): Promise<string> {
@@ -204,6 +283,18 @@ async function handlePipewireSinks(req: IncomingMessage, res: ServerResponse, cf
     log.error("pw-dump failed: %s", (err as Error).message);
     json(res, 500, { error: "failed to enumerate sinks" });
   }
+}
+
+async function handleBluetooth(res: ServerResponse, cfg: Config): Promise<void> {
+  const status = await listBluetooth();
+  let sinks: PwSink[] = [];
+  if (status.devices.length > 0) {
+    try {
+      sinks = isDockerMode() ? await listPipewireSinks(cfg) : await listStandaloneSinks();
+    } catch {
+    }
+  }
+  json(res, 200, { available: status.available, devices: bluetoothView(status.devices, sinks, selectedBluetoothMacs(cfg)) });
 }
 
 // TOCTOU guard: two concurrent POST /setup can both observe webConfigured() === false
@@ -327,6 +418,7 @@ export function handleWebRequest(
   relayStatus?: RelayStatus,
   onLogout?: (req: IncomingMessage) => void,
   externalSnapcastStatus?: () => ExternalSnapcastStatus,
+  icecastStatus?: () => IcecastStatus,
 ): boolean {
   const url = new URL(req.url ?? "/", "http://localhost");
   const path = url.pathname;
@@ -357,6 +449,21 @@ export function handleWebRequest(
   // Open (unauthenticated): the overlay embeds the Read-only Token server-side.
   if (path === "/overlay" && method === "GET") {
     serveOverlay(res, cfg);
+    return true;
+  }
+
+  // Open like /listen: the mount URL is public anyway, and the lag is all the Listener needs.
+  if (path === "/api/listen/icecast" && method === "GET") {
+    if (!cfg.listener) return false;
+    const body: ListenIcecast = { url: listenerIcecastUrl(cfg), lagMs: icecastStatus?.().lagMs ?? null };
+    json(res, 200, body);
+    return true;
+  }
+
+  if (path === "/api/icecast" && method === "GET") {
+    if (apiAuthed(req, res, cfg)) {
+      json(res, 200, icecastStatus?.() ?? { enabled: false, capturing: false, connected: false, listeners: null, lagMs: null, lagAt: null, lastError: null });
+    }
     return true;
   }
 
@@ -428,9 +535,40 @@ export function handleWebRequest(
     return true;
   }
 
+  if (path === "/api/bluetooth" && method === "GET") {
+    if (apiAuthed(req, res, cfg)) void handleBluetooth(res, cfg);
+    return true;
+  }
+
+  if (path === "/api/bluetooth/scan" && method === "GET") {
+    if (apiAuthed(req, res, cfg)) void getScan().then((state) => json(res, 200, state));
+    return true;
+  }
+
+  if (path === "/api/bluetooth/scan" && method === "POST") {
+    if (apiAuthed(req, res, cfg)) {
+      startScan().then(
+        ({ started, scanning, endsAt }) => json(res, started ? 202 : 200, { scanning, endsAt }),
+        (err) => sendBluetoothFailure(res, err),
+      );
+    }
+    return true;
+  }
+
+  if (path === "/api/bluetooth/cancel-pairing" && method === "POST") {
+    if (apiAuthed(req, res, cfg)) void cancelPairing().then(() => json(res, 200, { ok: true }));
+    return true;
+  }
+
+  const bluetoothAction = method === "POST" ? BLUETOOTH_ACTIONS[path] : undefined;
+  if (bluetoothAction) {
+    if (apiAuthed(req, res, cfg)) void handleBluetoothAction(req, res, bluetoothAction);
+    return true;
+  }
+
   if (path === "/login" && method === "GET") {
     if (sessionUser(req, cfg)) return redirect(res, "/"), true;
-    serveAsset(res, "/login.html");
+    serveLogin(res, cfg);
     return true;
   }
 

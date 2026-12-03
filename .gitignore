@@ -1,5 +1,6 @@
 # Secrets & local config
 .env
+.pi-key
 .hardware
 config.yaml
 

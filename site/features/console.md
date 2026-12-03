@@ -16,8 +16,9 @@ queue. A mini-player follows you around the other pages.
 | Section | What's there |
 |---|---|
 | **Soloist** | Device name, Soloist API key, the control WebSocket token, autoplay, PipeWire output device (standalone) |
-| **Audio Outputs** (Docker only) | Which speakers to play through, per-output delay, Snapcast stream name |
+| **Audio Outputs** (Docker only) | Which speakers to play through, per-output delay, Snapcast stream name, [Icecast](/audio/icecast) |
 | **Snapcast** (Docker only) | Snapweb, the snapserver.conf template, sending to an external server |
+| **Listener** | The public `/listen` page, its audio source, display name, accent colour, link and QR code |
 | **Webhooks** | Default URL, per-event overrides, minimum interval, bearer secret |
 | **WebSocket Relay** | Outbound relay URL, auth header, Pusher channel and keys |
 | **Web Access** | Console username and password |
@@ -29,7 +30,25 @@ To clear a secret, choose **Replace**, leave the field empty and save. The conso
 the WebSocket auth token and the read-only token can't be cleared, only replaced. A new
 password needs at least 8 characters, and the username can't be blank.
 
-After 5 wrong passwords in a row, the login page refuses that device for 30 seconds.
+After 5 wrong passwords in a row, the login page refuses that device for 30 seconds. When
+the [Listener](/features/listener) is on, the login page links to it, so guests who land
+there can reach the music without signing in.
+
+## Status menu
+
+The menu button in the top corner shows a coloured dot for the worst current status, and
+the menu lists each one:
+
+| Line | Shows |
+|---|---|
+| **Soloist** | Logged in, waiting for login, starting, down or disconnected |
+| **Client Count** | WebSocket clients connected to Encore |
+| **Relay** | Connected, disconnected or disabled |
+| **Icecast** (Docker only) | Live with the listener count, connecting, not connected or off. Hover for the server's error. |
+| **Webhook Status** | The last delivery's result and HTTP status |
+
+A relay, Icecast stream or webhook that's failing turns the dot amber. Soloist down or the
+console losing its connection turns it red.
 
 <img class="shot" src="/screenshots/settings-audio.png" alt="Audio Outputs settings listing Snapcast and hardware sinks">
 

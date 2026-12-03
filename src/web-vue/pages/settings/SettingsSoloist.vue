@@ -6,11 +6,13 @@ import LoadingState from "../../components/LoadingState.vue";
 import TextField from "../../components/TextField.vue";
 import SecretRow from "../../components/SecretRow.vue";
 import ToggleSwitch from "../../components/ToggleSwitch.vue";
+import BluetoothSection from "../../components/BluetoothSection.vue";
+import { useBluetoothState } from "../../composables/useBluetooth";
+import { bluezSinkMac, type PwSink } from "../../../wire-contract.ts";
 
 const { config, summary, secretSet, loaded } = useConfig();
 const c = config as any;
 
-interface PwSink { name: string; description: string }
 const sinks = ref<PwSink[]>([]);
 const sinksLoading = ref(false);
 
@@ -26,12 +28,19 @@ async function loadSinks() {
   }
 }
 
+// BluetoothSection (standalone only) owns the /api/bluetooth poll; this page only reads it.
+const { byMac, sinkEpoch, loaded: btLoaded } = useBluetoothState();
+
 watch(loaded, (ok) => { if (ok && !summary.dockerMode) loadSinks(); }, { immediate: true });
+watch([btLoaded, sinkEpoch], (_now, [wasLoaded]) => { if (wasLoaded && !summary.dockerMode) loadSinks(); });
 
 const deviceOptions = computed(() => {
   const opts = sinks.value.map((s) => ({ value: s.name, label: s.description || s.name }));
   const cur = String(c.soloist?.pipewireDevice ?? "");
-  if (cur && !opts.some((o) => o.value === cur)) opts.push({ value: cur, label: `${cur} (not detected)` });
+  if (cur && !opts.some((o) => o.value === cur)) {
+    const mac = bluezSinkMac(cur);
+    opts.push({ value: cur, label: `${(mac && byMac.value.get(mac)?.name) || cur} (not detected)` });
+  }
   return opts;
 });
 
@@ -55,6 +64,9 @@ const pipewireDeviceId = useId();
           <option v-for="o in deviceOptions" :key="o.value" :value="o.value">{{ o.label }}</option>
         </select>
         <div class="dev-hint">Restart Soloist to apply.</div>
+      </div>
+      <div v-if="!summary.dockerMode" class="span2">
+        <BluetoothSection placement="standalone" :output-device="String(c.soloist?.pipewireDevice ?? '')" />
       </div>
       <SecretRow
         label="Soloist API key" section="soloist" field-key="apiKey" revealable
@@ -80,6 +92,7 @@ const pipewireDeviceId = useId();
 .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 16px 20px; align-items: start; }
 @media (max-width: 640px) { .grid2 { grid-template-columns: 1fr; } }
 .tf .field { width: 100%; }
+.span2 { grid-column: 1 / -1; }
 .dev-label { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
 .linkbtn { background: none; border: none; padding: 0; cursor: pointer; font-size: 12px; font-weight: 600; color: var(--link); }
 .linkbtn:disabled { color: var(--faint); cursor: default; }

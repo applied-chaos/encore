@@ -8,16 +8,19 @@ import { WebSocketServer } from "ws";
 import type { Config } from "./config.js";
 import type { SoloistControl } from "./supervisor.js";
 import { sameOrigin, resolveAuth, type ClientAuth } from "./auth.js";
+import { attachPromptChannel } from "./bluetooth-agent.js";
 import { AppControl, APP_CONTROL_PATH, appControlAllowed } from "./appcontrol.js";
 import { attachWebhooks, WebhookHistory, type WebhookDelivery } from "./webhooks.js";
 import { SoloistRelay, type RelayStatus } from "./relay.js";
 import { ExternalSnapcast } from "./snapexternal.js";
+import { IcecastOutput, nowPlayingTitle } from "./icecast.js";
 import { handleWebRequest } from "./web.js";
 import { reconcileOutputs, startSinkPolling } from "./pipewire.js";
+import { startBluetoothReconnector } from "./bluetooth-reconnect.js";
 import { isDockerMode } from "./runtime.js";
 import { SoloistHub, type UpstreamFrame } from "./hub.js";
 import { makeLog } from "./log.js";
-import type { ClientMeta, ProxyStatus } from "./wire-contract.js";
+import type { ClientMeta, IcecastStatus, ProxyStatus } from "./wire-contract.js";
 
 export type { ClientMeta, ProxyStatus } from "./wire-contract.js";
 
@@ -168,6 +171,7 @@ export function buildProxyStatus(
   relay: RelayStatus,
   history: WebhookHistory,
   control?: SoloistControl,
+  icecast: IcecastStatus | null = null,
 ): ProxyStatus {
   const last = history.last();
   return {
@@ -179,6 +183,7 @@ export function buildProxyStatus(
     clients: hub.clientCount(),
     relay,
     webhook: last ? { at: last.at, type: last.type, status: last.status, ok: webhookOk(last) } : null,
+    icecast,
   };
 }
 
@@ -196,14 +201,16 @@ function wireDiagnostics(
   appControl: AppControl,
   history: WebhookHistory,
   control: SoloistControl | undefined,
+  icecast: () => IcecastStatus | null,
 ): DiagnosticsHandles {
-  const publishProxyStatus = () => appControl.publish("proxy_status", buildProxyStatus(hub, relay.status, history, control));
+  const snapshot = () => buildProxyStatus(hub, relay.status, history, control, icecast());
+  const publishProxyStatus = () => appControl.publish("proxy_status", snapshot());
   hub.observe((frame) => appControl.publish("frame", frame.message));
   const unlistenWebhooks = history.onEntry((d) => appControl.publish("webhooks", d));
   // On subscribe, seed the new socket with the current snapshot so a diagnostics UI paints
   // immediately instead of waiting for the next change/heartbeat.
   appControl.onSubscribe((stream, send) => {
-    if (stream === "proxy_status") send(buildProxyStatus(hub, relay.status, history, control));
+    if (stream === "proxy_status") send(snapshot());
     else if (stream === "clients") send(hub.clientList());
     else if (stream === "webhooks") send(history.entries());
   });
@@ -293,7 +300,17 @@ export function makeServer(cfg: Config, configPath: string, control?: SoloistCon
   const externalSnapcast = new ExternalSnapcast(cfg, () =>
     void reconcileOutputs(cfg).catch((e) => log.error("external snapcast relink failed: %s", (e as Error).message)),
   );
+  const icecast = new IcecastOutput(cfg, () =>
+    void reconcileOutputs(cfg).catch((e) => log.error("icecast relink failed: %s", (e as Error).message)),
+  );
+  hub.observe((frame) => {
+    if (frame.type === "track_changed" || frame.type === "playback_state") {
+      const title = nowPlayingTitle(frame.message);
+      if (title) icecast.setTitle(title);
+    }
+  });
   const appControl = new AppControl(cfg);
+  attachPromptChannel(appControl);
   const wss = new WebSocketServer({ noServer: true, maxPayload: 64 * 1024 });
 
   // Broadcast the (possibly changed) Overlay Config to open overlays so they restyle
@@ -301,14 +318,17 @@ export function makeServer(cfg: Config, configPath: string, control?: SoloistCon
   const onConfigChange = (c: Config) => {
     hub.broadcastMessage({ type: "overlay_config", overlay: c.overlay });
     relay.apply();
-    if (isDockerMode()) externalSnapcast.apply();
+    if (isDockerMode()) {
+      externalSnapcast.apply();
+      icecast.apply();
+    }
   };
 
-  const { publishProxyStatus, statusTimer, unlistenWebhooks } = wireDiagnostics(hub, relay, appControl, history, control);
+  const { publishProxyStatus, statusTimer, unlistenWebhooks } = wireDiagnostics(hub, relay, appControl, history, control, () => (isDockerMode() ? icecast.status : null));
 
   const server = createServer((req, res) => {
     if (cfg.listener && handleListenerRequest(req, res, cfg.web.sessionSecret)) return;
-    if (!handleWebRequest(req, res, cfg, configPath, control, onConfigChange, relay.status, (r) => appControl.closeForRequest(r), () => externalSnapcast.status)) res.writeHead(404, { "content-type": "text/plain" }).end("Not found\n");
+    if (!handleWebRequest(req, res, cfg, configPath, control, onConfigChange, relay.status, (r) => appControl.closeForRequest(r), () => externalSnapcast.status, () => icecast.status)) res.writeHead(404, { "content-type": "text/plain" }).end("Not found\n");
   });
 
   server.on("upgrade", (req, socket, head) => handleUpgrade(req, socket, head, cfg, hub, appControl, wss, publishProxyStatus));
@@ -328,7 +348,9 @@ export function makeServer(cfg: Config, configPath: string, control?: SoloistCon
     // Keeps the Audio page's sink list warm and relinks outputs after a PipeWire restart or hot-plug.
     startSinkPolling(cfg);
     externalSnapcast.apply();
+    icecast.apply();
   }
+  const bluetooth = startBluetoothReconnector(cfg);
 
   return new Promise((resolve, reject) => {
     server.once("error", (err) => reject(bindError(err, port)));
@@ -344,6 +366,8 @@ export function makeServer(cfg: Config, configPath: string, control?: SoloistCon
           hub.stop();
           relay.stop();
           externalSnapcast.stop();
+          icecast.stop();
+          bluetooth.stop();
           await appControl.stop();
           wss.close();
           await new Promise<void>((res) => server.close(() => res()));

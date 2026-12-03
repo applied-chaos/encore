@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import type { Config } from "./config.js";
 import { MAX_OUTPUT_DELAY_MS } from "./config.js";
 import { makeLog } from "./log.js";
+import type { PwSink } from "./wire-contract.js";
 
 const log = makeLog("pipewire");
 
@@ -18,6 +19,7 @@ export const PLAYBACK_PORTS = ["playback_FL", "playback_FR"] as const;
 export const SNAPCAST_KEY = "snapcast";
 // The External Snapcast feeder's pw-record capture node; ports input_FL/FR.
 export const EXTERNAL_SNAPCAST_NODE = "soloist-snapcast-external";
+export const ICECAST_NODE = "soloist-icecast";
 export const CAPTURE_PORTS = ["input_FL", "input_FR"] as const;
 
 // Per-output playback delay (calibration knob, ADR-0013): a filter-chain "delay"
@@ -45,10 +47,6 @@ const defaultRun: Runner = async (cmd, args) => {
   return stdout;
 };
 
-export interface PwSink {
-  name: string;
-  description: string;
-}
 
 // Audio/Sink nodes from a `pw-dump` JSON array, minus the internal soloist-sink
 // and any `exclude` names. The Snapserver capture node registers as an Audio/Sink
@@ -72,7 +70,9 @@ export function parseSinks(pwDumpJson: string, exclude: string[] = []): PwSink[]
     // node.description is often the generic "Built-in Audio Stereo"; the ALSA card
     // name (or nick) distinguishes cards (e.g. "IQaudIODAC" vs "bcm2835 Headphones").
     const desc = props["alsa.card_name"] ?? props["node.nick"] ?? props["node.description"] ?? name;
-    sinks.push({ name, description: String(desc) });
+    const sink: PwSink = { name, description: String(desc) };
+    if (props["device.api"] === "bluez5" || name.startsWith("bluez_output.")) sink.bluetooth = true;
+    sinks.push(sink);
   }
   return sinks;
 }
@@ -81,9 +81,10 @@ export function desiredTargets(cfg: Config): string[] {
   const targets: string[] = [];
   if (cfg.audio.snapcast) targets.push(cfg.streamName);
   if (cfg.audio.externalSnapcast.mode !== "off") targets.push(EXTERNAL_SNAPCAST_NODE);
+  if (cfg.audio.icecast.enabled && cfg.audio.icecast.host) targets.push(ICECAST_NODE);
   for (const name of cfg.audio.outputs) {
     const t = name.trim();
-    if (t && t !== SNAPCAST_KEY && t !== SINK_NODE && t !== EXTERNAL_SNAPCAST_NODE) targets.push(t);
+    if (t && t !== SNAPCAST_KEY && t !== SINK_NODE && t !== EXTERNAL_SNAPCAST_NODE && t !== ICECAST_NODE) targets.push(t);
   }
   return [...new Set(targets)];
 }
@@ -211,7 +212,7 @@ async function waitForPort(port: string, run: Runner, retries: number, intervalM
 }
 
 function inputPorts(node: string): readonly string[] {
-  return node === EXTERNAL_SNAPCAST_NODE ? CAPTURE_PORTS : PLAYBACK_PORTS;
+  return node === EXTERNAL_SNAPCAST_NODE || node === ICECAST_NODE ? CAPTURE_PORTS : PLAYBACK_PORTS;
 }
 
 async function waitForNode(node: string, run: Runner, retries: number, intervalMs: number): Promise<boolean> {
