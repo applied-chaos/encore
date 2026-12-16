@@ -1,19 +1,20 @@
-import dbus from "dbus-next";
+import { systemBus as dbusSystemBus, Variant, type MessageBus } from "dbus-native";
 import { tryRegisterAgent } from "./bluetooth-agent.js";
 import type { BluetoothDevice, ScanDevice, ScanState } from "./wire-contract.js";
 
 export interface BluetoothStatus { available: boolean; devices: BluetoothDevice[] }
 
-export type BusConnect = () => dbus.MessageBus;
+export type BusConnect = () => MessageBus;
 
 const A2DP_SINK_UUID = "0000110b-0000-1000-8000-00805f9b34fb";
 const BLUEZ_TIMEOUT_MS = 3000;
 const UNAVAILABLE: BluetoothStatus = { available: false, devices: [] };
 
-type Props = Record<string, dbus.Variant>;
+// dbus-native unmarshals variants as plain values, so a property is just its value.
+type Props = Record<string, unknown>;
 type Managed = Record<string, Record<string, Props>>;
 
-export const systemBus: BusConnect = () => dbus.systemBus();
+export const systemBus: BusConnect = () => dbusSystemBus();
 
 function lowestIndexAdapter(objects: Managed): string | null {
   const index = (p: string) => Number(/hci(\d+)$/.exec(p)?.[1] ?? Infinity);
@@ -27,7 +28,7 @@ const COD_AUDIO_SERVICE = 0x200000;
 const COD_MAJOR_AUDIO_VIDEO = 0x04;
 
 function uuidsOf(d: Props): string[] {
-  return (d.UUIDs?.value as string[] | undefined) ?? [];
+  return (d.UUIDs as string[] | undefined) ?? [];
 }
 
 function isAudio(d: Props): boolean {
@@ -37,7 +38,7 @@ function isAudio(d: Props): boolean {
 // Many speakers advertise no service UUIDs until paired; their Class of Device still says "audio".
 function mightBeAudio(d: Props): boolean {
   if (uuidsOf(d).length > 0) return isAudio(d);
-  const cod = Number(d.Class?.value ?? 0);
+  const cod = Number(d.Class ?? 0);
   return (cod & COD_AUDIO_SERVICE) !== 0 && ((cod >> 8) & 0x1f) === COD_MAJOR_AUDIO_VIDEO;
 }
 
@@ -48,12 +49,12 @@ function devicesOn(objects: Managed, adapter: string): Props[] {
 }
 
 function displayName(d: Props): string {
-  return String(d.Alias?.value || d.Name?.value || "");
+  return String(d.Alias || d.Name || "");
 }
 
 function toDevice(d: Props): BluetoothDevice {
-  const address = String(d.Address?.value ?? "");
-  return { address, name: displayName(d) || address, connected: d.Connected?.value === true };
+  const address = String(d.Address ?? "");
+  return { address, name: displayName(d) || address, connected: d.Connected === true };
 }
 
 const byName = (a: { name: string }, b: { name: string }) => a.name.localeCompare(b.name);
@@ -61,7 +62,7 @@ const byName = (a: { name: string }, b: { name: string }) => a.name.localeCompar
 export function parseBluetooth(objects: Managed): BluetoothStatus {
   const adapter = lowestIndexAdapter(objects);
   if (!adapter) return UNAVAILABLE;
-  const devices = devicesOn(objects, adapter).filter((d) => d.Paired?.value === true && isAudio(d)).map(toDevice);
+  const devices = devicesOn(objects, adapter).filter((d) => d.Paired === true && isAudio(d)).map(toDevice);
   return { available: true, devices: devices.sort(byName) };
 }
 
@@ -81,28 +82,32 @@ export class BluetoothError extends Error {
   }
 }
 
-interface Session { bus: dbus.MessageBus; objects: Managed; close(): void }
+// close() is async in dbus-native; callers only need the connection torn down, not to wait for it.
+function closeBus(bus: MessageBus): void {
+  try { bus.close().catch(() => {}); } catch {}
+}
+
+interface Session { bus: MessageBus; objects: Managed; close(): void }
 
 async function openSession(connect: BusConnect): Promise<Session> {
-  let bus: dbus.MessageBus | undefined;
+  let bus: MessageBus | undefined;
   let timer: NodeJS.Timeout | undefined;
   try {
     bus = connect();
     const failed = new Promise<never>((_, reject) => {
-      bus!.on("error", reject);
+      bus!.connection.on("error", reject);
       timer = setTimeout(() => reject(new Error("bluez timeout")), BLUEZ_TIMEOUT_MS);
     });
     const query = (async () => {
-      const root = await bus!.getProxyObject("org.bluez", "/");
-      const mgr = root.getInterface("org.freedesktop.DBus.ObjectManager");
+      const mgr = await bus!.getInterface("org.bluez", "/", "org.freedesktop.DBus.ObjectManager");
       return (await mgr.GetManagedObjects()) as Managed;
     })();
     query.catch(() => {});
     const objects = await Promise.race([query, failed]);
     const open = bus;
-    return { bus: open, objects, close: () => { try { open.disconnect(); } catch {} } };
+    return { bus: open, objects, close: () => closeBus(open) };
   } catch (err) {
-    try { bus?.disconnect(); } catch {}
+    if (bus) closeBus(bus);
     throw err;
   } finally {
     clearTimeout(timer);
@@ -127,7 +132,7 @@ export function parseScan(objects: Managed): ScanDevice[] {
   if (!adapter) return [];
   const devices: ScanDevice[] = [];
   for (const d of devicesOn(objects, adapter)) {
-    const paired = d.Paired?.value === true;
+    const paired = d.Paired === true;
     if (!(paired ? isAudio(d) : mightBeAudio(d))) continue;
     const name = displayName(d);
     if (!paired && (name === "" || MAC_SHAPED_NAME.test(name))) continue;
@@ -138,7 +143,7 @@ export function parseScan(objects: Managed): ScanDevice[] {
 
 function toBluetoothError(err: unknown, what: string): BluetoothError {
   if (err instanceof BluetoothError) return err;
-  const type = (err as { type?: string }).type;
+  const type = (err as { dbusName?: string }).dbusName;
   if (type && REJECTED_ERRORS.has(type)) return new BluetoothError("auth", "The speaker rejected the PIN or passkey");
   if (type && CANCEL_ERRORS.has(type)) return new BluetoothError("cancelled", CANCELLED);
   const detail = (err as Error).message;
@@ -166,9 +171,8 @@ function withTimeout<T>(p: Promise<T>, what: string, ms = ACTION_TIMEOUT_MS): Pr
   });
 }
 
-async function getIface(bus: dbus.MessageBus, path: string, name: string) {
-  const obj = await bus.getProxyObject("org.bluez", path);
-  return obj.getInterface(name);
+async function getIface(bus: MessageBus, path: string, name: string) {
+  return bus.getInterface("org.bluez", path, name);
 }
 
 function adapterPath(session: Session): string {
@@ -177,7 +181,7 @@ function adapterPath(session: Session): string {
   return path;
 }
 
-async function setProp(bus: dbus.MessageBus, path: string, iface: string, name: string, value: dbus.Variant) {
+async function setProp(bus: MessageBus, path: string, iface: string, name: string, value: Variant) {
   const props = await getIface(bus, path, "org.freedesktop.DBus.Properties");
   await props.Set(iface, name, value);
 }
@@ -236,11 +240,11 @@ export async function startScan(
     session = await openSession(connect);
     const path = adapterPath(session);
     const props = session.objects[path]["org.bluez.Adapter1"];
-    if (props.Powered?.value !== true) await setProp(session.bus, path, "org.bluez.Adapter1", "Powered", new dbus.Variant("b", true));
+    if (props.Powered !== true) await setProp(session.bus, path, "org.bluez.Adapter1", "Powered", new Variant("b", true));
     adapter = await getIface(session.bus, path, "org.bluez.Adapter1");
-    await adapter.SetDiscoveryFilter({ Transport: new dbus.Variant("s", "bredr") });
+    await adapter.SetDiscoveryFilter({ Transport: new Variant("s", "bredr") });
     await adapter.StartDiscovery();
-    session.bus.on("error", () => void finish());
+    session.bus.connection.on("error", () => void finish());
     scanState.timer = setTimeout(() => void finish(), durationMs);
     scanState.stop = finish;
     return { started: true, scanning: true, endsAt: scanState.endsAt };
@@ -255,7 +259,7 @@ function findDevice(session: Session, address: string): { path: string; props: P
   const mac = address.toUpperCase();
   for (const [path, ifaces] of Object.entries(session.objects)) {
     const d = ifaces["org.bluez.Device1"];
-    if (d && adapter && path.startsWith(`${adapter}/`) && String(d.Address?.value).toUpperCase() === mac) {
+    if (d && adapter && path.startsWith(`${adapter}/`) && String(d.Address).toUpperCase() === mac) {
       return { path, props: d };
     }
   }
@@ -310,7 +314,7 @@ export async function pairBluetooth(address: unknown, connect: BusConnect = syst
   pairing = state;
   try {
     await withDevice(address, connect, async (session, adapter, device) => {
-      const wasPaired = device.props.Paired?.value === true;
+      const wasPaired = device.props.Paired === true;
       let paired = wasPaired;
       const dev = await getIface(session.bus, device.path, "org.bluez.Device1");
       const unregister = wasPaired
@@ -323,14 +327,14 @@ export async function pairBluetooth(address: unknown, connect: BusConnect = syst
         if (!wasPaired) {
           await scanState.stop?.();
           if (state.cancelled) throw new BluetoothError("cancelled", CANCELLED);
-          await withTimeout(dev.Pair().catch((err: { type?: string }) => {
-            if (err.type !== "org.bluez.Error.AlreadyExists") throw err;
+          await withTimeout(dev.Pair().catch((err: { dbusName?: string }) => {
+            if (err.dbusName !== "org.bluez.Error.AlreadyExists") throw err;
           }), "Bluetooth Pairing failed", PAIR_TIMEOUT_MS);
           if (state.cancelled) throw new BluetoothError("cancelled", CANCELLED);
           paired = true;
         }
         releaseDisconnectHold(mac);
-        await setProp(session.bus, device.path, "org.bluez.Device1", "Trusted", new dbus.Variant("b", true));
+        await setProp(session.bus, device.path, "org.bluez.Device1", "Trusted", new Variant("b", true));
         await withTimeout(dev.Connect(), "Could not connect to the speaker");
       } catch (err) {
         if (!paired) {

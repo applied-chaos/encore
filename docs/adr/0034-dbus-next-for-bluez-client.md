@@ -1,5 +1,7 @@
 # dbus-next as the Node D-Bus client for BlueZ
 
+**Superseded by [ADR-0036](0036-dbus-native-replaces-dbus-next.md).**
+
 ADR-0033 makes Encore a D-Bus client of the host's `org.bluez`. Listing paired devices could be done by
 shelling out to `busctl`, but the pairing agent (a later slice) must **export an object** on the bus
 for BlueZ to call back into, which a CLI cannot do. So we need a real Node D-Bus library now.

@@ -14,6 +14,7 @@ jobs:
     outputs:
       due: ${{ steps.check.outputs.due }}
       snapserver: ${{ steps.check.outputs.snapserver }}
+      s6: ${{ steps.check.outputs.s6 }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -44,6 +45,30 @@ jobs:
               due=true
             fi
           fi
+
+          # Pinned release artifacts: a new release is only offered once every asset the Dockerfile
+          # downloads exists (and so has a digest to pin).
+          check_release() { # name repo version-arg-in-Dockerfile output-key assets...
+            local name=$1 repo=$2 arg=$3 key=$4; shift 4
+            local current release latest missing=""
+            current=$(sed -nE "s/^ARG ${arg}=(.+)$/\1/p" Dockerfile)
+            release=$(gh api "repos/${repo}/releases/latest")
+            latest=$(jq -r '.tag_name | ltrimstr("v")' <<<"$release")
+            echo "${name} pinned: $current, latest: $latest"
+            [ "$current" != "$latest" ] || return 0
+            for tmpl in "$@"; do
+              asset=${tmpl//@V@/$latest}
+              jq -e --arg n "$asset" 'any(.assets[]; .name == $n)' <<<"$release" >/dev/null || missing="$missing $asset"
+            done
+            if [ -n "$missing" ]; then
+              echo "::warning::${name} $latest is out but missing assets:$missing"
+            else
+              echo "${key}=$latest" >> "$GITHUB_OUTPUT"
+              due=true
+            fi
+          }
+          check_release s6-overlay just-containers/s6-overlay S6_OVERLAY_VERSION s6 \
+            s6-overlay-noarch.tar.xz s6-overlay-x86_64.tar.xz s6-overlay-aarch64.tar.xz s6-overlay-arm.tar.xz
 
           published=$(gh api "repos/${GITHUB_REPOSITORY}/releases/latest" --jq .published_at 2>/dev/null || true)
           if [ -z "$published" ]; then
@@ -86,6 +111,28 @@ jobs:
             sed -i -E "s/^ARG SNAPSERVER_SHA256_${arch^^}=.+$/ARG SNAPSERVER_SHA256_${arch^^}=${sha}/" Dockerfile
           done
 
+      - name: Bump s6-overlay
+        if: needs.due.outputs.s6 != ''
+        env:
+          VERSION: ${{ needs.due.outputs.s6 }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          digest() {
+            gh api "repos/just-containers/s6-overlay/releases/tags/v${VERSION}" \
+              --jq ".assets[] | select(.name == \"$1\") | .digest // empty | ltrimstr(\"sha256:\")"
+          }
+          sed -i -E "s/^ARG S6_OVERLAY_VERSION=.+$/ARG S6_OVERLAY_VERSION=${VERSION}/" Dockerfile
+          sha=$(digest s6-overlay-noarch.tar.xz)
+          [ -n "$sha" ] || { echo "::error::no digest for s6-overlay-noarch.tar.xz"; exit 1; }
+          sed -i -E "s/[0-9a-f]{64}(  \/tmp\/s6-noarch\.tar\.xz)/${sha}\1/" Dockerfile
+          # Dockerfile TARGETARCH:s6 asset arch
+          for pair in amd64:x86_64 arm64:aarch64 arm:arm; do
+            target=${pair%%:*}; asset=${pair##*:}
+            sha=$(digest "s6-overlay-${asset}.tar.xz")
+            [ -n "$sha" ] || { echo "::error::no digest for s6-overlay-${asset}.tar.xz"; exit 1; }
+            sed -i -E "s/^( +${target}\) +S6_ARCH=${asset}; +S6_SHA=)[0-9a-f]{64}/\1${sha}/" Dockerfile
+          done
+
       - name: Update app dependencies
         run: |
           npx --yes npm-check-updates --upgrade
@@ -123,6 +170,7 @@ jobs:
         env:
           OUTCOME: ${{ steps.tests.outcome }}
           SNAPSERVER: ${{ needs.due.outputs.snapserver }}
+          S6: ${{ needs.due.outputs.s6 }}
         run: |
           {
             echo "body<<EOF"
@@ -130,6 +178,10 @@ jobs:
             if [ -n "$SNAPSERVER" ]; then
               echo
               echo "Bumps Snapserver to \`$SNAPSERVER\` ([release notes](https://github.com/badaix/snapcast/releases/tag/v$SNAPSERVER))."
+            fi
+            if [ -n "$S6" ]; then
+              echo
+              echo "Bumps s6-overlay to \`$S6\` ([release notes](https://github.com/just-containers/s6-overlay/releases/tag/v$S6))."
             fi
             echo
             if [ "$OUTCOME" = "success" ]; then

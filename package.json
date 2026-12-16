@@ -36,22 +36,22 @@
     "prepublishOnly": "npm run build"
   },
   "dependencies": {
-    "dbus-next": "^0.10.2",
-    "ws": "^8.22.0",
+    "dbus-native": "^0.16.3",
+    "ws": "^8.23.2",
     "yaml": "^2.9.1"
   },
   "devDependencies": {
     "@phosphor-icons/vue": "^2.2.1",
-    "@types/node": "^26.6.5",
+    "@types/node": "^24.19.5",
     "@types/ws": "^8.18.2",
-    "@vitejs/plugin-vue": "^6.0.10",
-    "highlight.js": "^11.12.0",
+    "@vitejs/plugin-vue": "^6.1.1",
+    "highlight.js": "^11.13.0",
     "libflacjs": "^5.6.0",
     "qrcode-generator": "^2.0.4",
     "typescript": "^7.0.2",
-    "vite": "^8.3.4",
-    "vue": "^3.5.43",
-    "vue-router": "^5.4.0",
-    "vue-tsc": "^3.3.13"
+    "vite": "^8.4.4",
+    "vue": "^3.5.47",
+    "vue-router": "^5.7.1",
+    "vue-tsc": "^3.4.1"
   }
 }
