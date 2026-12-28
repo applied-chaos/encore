@@ -4,6 +4,8 @@
 # Debian trixie (glibc 2.41): the Soloist binary needs GLIBC_2.38+, which bookworm
 # (2.36) does not have. Alpine is ruled out — Soloist is a glibc binary and the
 # pipewire-enabled Snapserver ships only as a .deb.
+# Node 24 is an LTS line (security support to 2028-04-30) and the tag tracks its patch releases, so no
+# update automation is needed until then; bump the major deliberately before it ends.
 FROM node:24-trixie-slim
 
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]

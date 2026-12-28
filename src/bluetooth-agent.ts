@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import dbus from "dbus-next";
+import { defineInterface, variantValue, type MessageBus } from "dbus-native";
 import {
   BLUETOOTH_PROMPT_STREAM,
   type BluetoothAnswer,
@@ -26,7 +26,7 @@ interface Pending {
   fingerprint: string;
   kind: BluetoothPromptKind;
   timer: unknown;
-  settle(outcome: { value: string | number | boolean } | { error: dbus.DBusError }): void;
+  settle(outcome: { value: string | number | boolean } | { error: BluezError }): void;
 }
 
 let channel: PromptChannel | null = null;
@@ -37,8 +37,11 @@ export function attachPromptChannel(c: PromptChannel): void {
   c.onBluetoothAnswer(answerPrompt);
 }
 
-const canceled = () => new dbus.DBusError("org.bluez.Error.Canceled", "Canceled");
-const rejected = () => new dbus.DBusError("org.bluez.Error.Rejected", "Rejected");
+// dbus-native replies to a failed method handler with the thrown error's `dbusName`.
+type BluezError = Error & { dbusName: string };
+const bluezError = (dbusName: string, message: string): BluezError => Object.assign(new Error(message), { dbusName });
+const canceled = () => bluezError("org.bluez.Error.Canceled", "Canceled");
+const rejected = () => bluezError("org.bluez.Error.Rejected", "Rejected");
 
 function send(fingerprint: string, data: BluetoothPrompt | BluetoothPromptClosed): void {
   channel?.sendToSession(fingerprint, BLUETOOTH_PROMPT_STREAM, data);
@@ -99,60 +102,49 @@ export interface AgentContext {
   cancelPairing(): void;
 }
 
-class Agent1 extends dbus.interface.Interface {
-  constructor(private bus: dbus.MessageBus, private ctx: AgentContext) {
-    super("org.bluez.Agent1");
-  }
-
-  private async nameOf(path: string): Promise<string> {
+function agentInterface(bus: MessageBus, ctx: AgentContext) {
+  const nameOf = async (path: string): Promise<string> => {
     try {
-      const obj = await this.bus.getProxyObject("org.bluez", path);
-      const props = obj.getInterface("org.freedesktop.DBus.Properties");
+      const props = await bus.getInterface("org.bluez", path, "org.freedesktop.DBus.Properties");
       for (const prop of ["Alias", "Name"]) {
-        const v = String((await props.Get("org.bluez.Device1", prop)).value ?? "");
+        const v = String(variantValue(await props.Get("org.bluez.Device1", prop)) ?? "");
         if (v) return v;
       }
     } catch {}
     return /dev_(.+)$/.exec(path)?.[1]?.replace(/_/g, ":") ?? "the speaker";
-  }
+  };
+  const prompt = async (kind: BluetoothPromptKind, path: string, passkey?: string) =>
+    ask(ctx.fingerprint, kind, await nameOf(path), passkey, ctx.cancelPairing);
+  const noReply = () => null;
 
-  private async prompt(kind: BluetoothPromptKind, path: string, passkey?: string) {
-    return ask(this.ctx.fingerprint, kind, await this.nameOf(path), passkey, this.ctx.cancelPairing);
-  }
-
-  Release() { closePending(); }
-  Cancel() { closePending(); }
-  RequestPinCode(device: string) { return this.prompt("pin", device) as Promise<string>; }
-  RequestPasskey(device: string) { return this.prompt("passkey", device) as Promise<number>; }
-  async RequestConfirmation(device: string, passkey: number) {
-    await this.prompt("confirm", device, String(passkey).padStart(6, "0"));
-  }
-  DisplayPinCode() {}
-  DisplayPasskey() {}
-  RequestAuthorization() {}
-  AuthorizeService() {}
+  return defineInterface({
+    name: "org.bluez.Agent1",
+    methods: {
+      Release: { handler: () => { closePending(); return null; } },
+      Cancel: { handler: () => { closePending(); return null; } },
+      RequestPinCode: { in: { device: "o" }, out: { pin: "s" }, handler: ({ device }) => prompt("pin", device) },
+      RequestPasskey: { in: { device: "o" }, out: { passkey: "u" }, handler: ({ device }) => prompt("passkey", device) },
+      RequestConfirmation: {
+        in: { device: "o", passkey: "u" },
+        handler: async ({ device, passkey }) => {
+          await prompt("confirm", device, String(passkey).padStart(6, "0"));
+          return null;
+        },
+      },
+      DisplayPinCode: { in: { device: "o", pincode: "s" }, handler: noReply },
+      DisplayPasskey: { in: { device: "o", passkey: "u", entered: "q" }, handler: noReply },
+      RequestAuthorization: { in: { device: "o" }, handler: noReply },
+      AuthorizeService: { in: { device: "o", uuid: "s" }, handler: noReply },
+    },
+  });
 }
-Agent1.configureMembers({
-  methods: {
-    Release: { inSignature: "", outSignature: "" },
-    Cancel: { inSignature: "", outSignature: "" },
-    RequestPinCode: { inSignature: "o", outSignature: "s" },
-    RequestPasskey: { inSignature: "o", outSignature: "u" },
-    RequestConfirmation: { inSignature: "ou", outSignature: "" },
-    DisplayPinCode: { inSignature: "os", outSignature: "" },
-    DisplayPasskey: { inSignature: "ouq", outSignature: "" },
-    RequestAuthorization: { inSignature: "o", outSignature: "" },
-    AuthorizeService: { inSignature: "os", outSignature: "" },
-  },
-});
 
-export async function tryRegisterAgent(bus: dbus.MessageBus, ctx: AgentContext): Promise<() => Promise<void>> {
-  const agent = new Agent1(bus, ctx);
+export async function tryRegisterAgent(bus: MessageBus, ctx: AgentContext): Promise<() => Promise<void>> {
+  let exported: { remove(): Promise<void> } | undefined;
   let registered = false;
   try {
-    bus.export(AGENT_PATH, agent);
-    const obj = await bus.getProxyObject("org.bluez", "/org/bluez");
-    const mgr = obj.getInterface("org.bluez.AgentManager1");
+    exported = await bus.export(AGENT_PATH, agentInterface(bus, ctx));
+    const mgr = await bus.getInterface("org.bluez", "/org/bluez", "org.bluez.AgentManager1");
     await mgr.RegisterAgent(AGENT_PATH, "KeyboardDisplay");
     registered = true;
     await mgr.RequestDefaultAgent(AGENT_PATH);
@@ -161,10 +153,10 @@ export async function tryRegisterAgent(bus: dbus.MessageBus, ctx: AgentContext):
     closePending();
     if (registered) {
       try {
-        const obj = await bus.getProxyObject("org.bluez", "/org/bluez");
-        await obj.getInterface("org.bluez.AgentManager1").UnregisterAgent(AGENT_PATH);
+        const mgr = await bus.getInterface("org.bluez", "/org/bluez", "org.bluez.AgentManager1");
+        await mgr.UnregisterAgent(AGENT_PATH);
       } catch {}
     }
-    try { bus.unexport(AGENT_PATH, agent); } catch {}
+    try { await exported?.remove(); } catch {}
   };
 }

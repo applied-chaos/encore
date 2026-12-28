@@ -151,10 +151,11 @@ If you find an issue with it, please raise it on the issue tracker so I can tria
 
 The scheduled **Updates** workflow (`.github/workflows/updates.yml`) runs daily and goes ahead when either:
 
-- a newer Snapcast release has the trixie pipewire `.deb` for every supported architecture, or
+- a newer Snapcast release has the trixie pipewire `.deb` for every supported architecture,
+- a newer s6-overlay release has all of its tarballs, or
 - the last release is at least 30 days old.
 
-Manual runs from the Actions tab always go ahead. When it runs, it bumps `SNAPCAST_VERSION` in the `Dockerfile` if needed, updates every npm dependency in the app and the docs site to its latest version (majors included), then runs the type checks, tests, docs build and a Docker image build. It opens or refreshes a single `chore/updates` PR against `develop`; if anything fails, the PR is a draft with the failure output.
+Manual runs from the Actions tab always go ahead. When it runs, it bumps `SNAPCAST_VERSION` and `S6_OVERLAY_VERSION` in the `Dockerfile` if needed (with their pinned SHA-256 hashes), updates every npm dependency in the app and the docs site to its latest version (majors included), then runs the type checks, tests, docs build and a Docker image build. It opens or refreshes a single `chore/updates` PR against `develop`; if anything fails, the PR is a draft with the failure output.
 
 PRs opened with the default `GITHUB_TOKEN` don't trigger CI, so set a `RELEASE_PLEASE_TOKEN` secret (a PAT) to have checks run on them.
 
